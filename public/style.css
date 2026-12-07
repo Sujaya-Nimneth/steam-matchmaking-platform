@@ -264,6 +264,7 @@ main#main { min-height: 100dvh; }
 .player-card.depth-2 { transform: translateY(20px) scale(0.96); }
 .player-card.depth-3 { transform: translateY(28px) scale(0.94); }
 .player-card.depth-1 > *, .player-card.depth-2 > *, .player-card.depth-3 > * { visibility: hidden; }
+.player-card.depth-hidden { display: none; }
 .player-card.is-dragging { transition: none; user-select: none; }
 .player-card.is-leaving { pointer-events: none; }
 .player-card.is-dragging * { user-select: none; }

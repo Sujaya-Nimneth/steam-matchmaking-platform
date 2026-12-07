@@ -28,6 +28,7 @@ $logFile = $dbFile . '.server.log';
 $alice = '76561198000000001';
 $bob = '76561198000000002';
 $carol = '76561198000000003';
+$dave = '76561198000000004';
 
 $pdo = new PDO('sqlite:' . $dbFile, null, null, [
     PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
@@ -40,6 +41,7 @@ $fixtures = [
     [$alice, 'Alice', 'alice_gg', 'US', ['English'], ['Dota 2' => 240000, 'Rust' => 48000]],
     [$bob, 'Bob', 'bob_gg', 'DE', ['German', 'English'], ['Dota 2' => 180000, 'Rust' => 3000]],
     [$carol, 'Carol', 'carol_gg', 'US', ['English'], ['Stardew Valley' => 30000]],
+    [$dave, 'Dave', 'dave_gg', 'US', ['English'], ['Dota 2' => 60, 'Rust' => 60]],
 ];
 
 $appIds = ['Dota 2' => 570, 'Rust' => 252490, 'Stardew Valley' => 413150];
@@ -304,7 +306,7 @@ test('profile POST saves a valid profile', function () use ($http, $cookieCarol,
     assert_same(['English', 'French'], $data['languages'] ?? null);
 });
 
-test('the deck only contains candidates with shared games', function () use ($http, $cookieAlice, $bob, $carol) {
+test('the deck only contains candidates with shared games and computes asymmetric hours', function () use ($http, $cookieAlice, $bob, $carol, $dave) {
     [$status, $body] = $http('GET', '/api/matches.php', null, [], $cookieAlice);
     $data = json_decode($body, true);
     assert_same(200, $status);
@@ -312,11 +314,20 @@ test('the deck only contains candidates with shared games', function () use ($ht
     $ids = array_column($data['matches'] ?? [], 'steam_id');
     assert_true(in_array($bob, $ids, true), 'Bob shares Dota 2 and Rust with Alice');
     assert_true(!in_array($carol, $ids, true), 'Carol shares nothing with Alice');
+    assert_true(array_search($bob, $ids, true) < array_search($dave, $ids, true), 'closer-playtime Bob should outrank 1h Dave');
 
     foreach ($data['matches'] ?? [] as $match) {
         if ($match['steam_id'] === $bob) {
             assert_true(($match['score'] ?? 0) > 0, 'a shared-library candidate must score above zero');
             assert_same(['German', 'English'], $match['languages'] ?? null, 'languages must be decoded');
+            $byApp = [];
+            foreach ($match['shared_games'] ?? [] as $g) {
+                $byApp[$g['app_id']] = $g;
+            }
+            assert_same(4000.0, (float) $byApp[570]['hours_a'], 'Alice Dota 2 hours should be 4000.0');
+            assert_same(3000.0, (float) $byApp[570]['hours_b'], 'Bob Dota 2 hours should be 3000.0');
+            assert_same(800.0, (float) $byApp[252490]['hours_a'], 'Alice Rust hours should be 800.0');
+            assert_same(50.0, (float) $byApp[252490]['hours_b'], 'Bob Rust hours should be 50.0');
         }
     }
 });
