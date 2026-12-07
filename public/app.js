@@ -476,9 +476,12 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     const updateDepth = () => {
-        [...cardStack.querySelectorAll('.player-card')].forEach((card, index) => {
-            card.classList.remove('depth-1', 'depth-2', 'depth-3');
-            if (index > 0 && index <= 3) card.classList.add('depth-' + index);
+        const cards = [...cardStack.querySelectorAll('.player-card')];
+        cards.forEach((card, index) => {
+            const depth = cards.length - 1 - index;
+            card.classList.remove('depth-1', 'depth-2', 'depth-3', 'depth-hidden');
+            if (depth >= 1 && depth <= 3) card.classList.add('depth-' + depth);
+            else if (depth > 3) card.classList.add('depth-hidden');
         });
     };
 
