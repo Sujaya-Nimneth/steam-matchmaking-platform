@@ -34,6 +34,7 @@ Create `/opt/lfg/.env` (keep it out of the repo, `chmod 600`):
 STEAM_API_KEY=your-real-key          # https://steamcommunity.com/dev/apikey
 APP_BASE_URL=https://lfg.example.com
 DEMO_MODE=0                          # NEVER 1 in production
+TRUST_PROXY=1                        # Caddy terminates TLS and forwards X-Forwarded-Proto
 LFG_PORT=8080                        # internal port the container listens on
 ```
 
@@ -99,10 +100,9 @@ server {
 }
 ```
 
-Note: the PHP container trusts `X-Forwarded-Proto` only indirectly — the app
-checks `$_SERVER['HTTPS']`, so if you use this path, pass
-`APACHE_HTTPS=on` or strip the TLS proxy and use Caddy. Caddy is the tested
-path.
+Note: set `TRUST_PROXY=1` in `/opt/lfg/.env` so the app honours
+`X-Forwarded-Proto: https` from the reverse proxy for `Secure` cookies and HSTS.
+Caddy sends `X-Forwarded-Proto` automatically.
 </details>
 
 ## 5. Verify

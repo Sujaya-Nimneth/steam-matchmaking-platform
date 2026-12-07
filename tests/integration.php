@@ -260,9 +260,22 @@ test('profile GET returns the signed-in player', function () use ($http, $cookie
     assert_same('alice_gg', $data['discord_handle'] ?? null);
 });
 
-test('profile POST rejects cross-origin writes', function () use ($http, $cookieAlice) {
+test('profile POST rejects cross-origin writes', function () use ($http, $cookieAlice, $base) {
     [$status] = $http('POST', '/api/profile.php', '{"discord_handle":"x"}', ['Content-Type' => 'application/json'], $cookieAlice);
-    assert_same(403, $status);
+    assert_same(403, $status, 'missing origin should be rejected');
+
+    [$status] = $http('POST', '/api/profile.php', '{"discord_handle":"x"}', ['Origin' => 'http://127.0.0.1:9999', 'Content-Type' => 'application/json'], $cookieAlice);
+    assert_same(403, $status, 'cross-port origin should be rejected');
+
+    $httpsOrigin = str_replace('http://', 'https://', $base);
+    [$status] = $http('POST', '/api/profile.php', '{"discord_handle":"x"}', ['Origin' => $httpsOrigin, 'Content-Type' => 'application/json'], $cookieAlice);
+    assert_same(403, $status, 'cross-scheme origin should be rejected');
+});
+
+test('CSP locks fonts and styles to self', function () use ($http) {
+    [, , $headers] = $http('GET', '/');
+    assert_true(str_contains($headers, "font-src 'self'"), 'font-src should be locked to self');
+    assert_true(!str_contains($headers, 'fonts.googleapis.com'), 'unused Google Fonts origin should not be in CSP');
 });
 
 test('profile POST validates every field', function () use ($http, $cookieCarol, $origin) {

@@ -13,6 +13,7 @@ services:
       STEAM_API_KEY: ${STEAM_API_KEY:-YOUR_STEAM_API_KEY_HERE}
       APP_BASE_URL: ${APP_BASE_URL:-http://localhost:8080}
       DEMO_MODE: ${DEMO_MODE:-0}
+      TRUST_PROXY: ${TRUST_PROXY:-0}
     volumes:
       - lfg-data:/var/www/data
     restart: unless-stopped
