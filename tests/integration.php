@@ -281,10 +281,14 @@ test('CSP locks fonts and styles to self', function () use ($http) {
 test('profile POST validates every field', function () use ($http, $cookieCarol, $origin) {
     $cases = [
         'missing discord' => '{"playstyle":"Chill"}',
+        'non-string discord' => '{"discord_handle":["bad"]}',
         'invalid discord characters' => '{"discord_handle":"bad handle!"}',
         'unknown playstyle' => '{"discord_handle":"ok_user","playstyle":"Sweaty"}',
         'bad country' => '{"discord_handle":"ok_user","country":"USA"}',
         'out-of-range age' => '{"discord_handle":"ok_user","age":5}',
+        'non-numeric age string' => '{"discord_handle":"ok_user","age":"25abc"}',
+        'non-array languages' => '{"discord_handle":"ok_user","languages":"English"}',
+        'nested array language' => '{"discord_handle":"ok_user","languages":[["English"]]}',
     ];
 
     foreach ($cases as $label => $payload) {
@@ -374,7 +378,7 @@ test('filters list the populated options', function () use ($http, $cookieAlice)
     assert_same(PLAYSTYLES, $data['playstyles'] ?? null);
 });
 
-test('swipes are validated', function () use ($http, $cookieAlice, $alice, $origin) {
+test('swipes are validated', function () use ($http, $pdo, $cookieAlice, $alice, $origin) {
     [$status] = $http('POST', '/api/swipe.php', '{"swiped_id":"' . $alice . '","action":"like"}', $origin, $cookieAlice);
     assert_same(422, $status, 'self swipes should be rejected');
 
@@ -386,6 +390,13 @@ test('swipes are validated', function () use ($http, $cookieAlice, $alice, $orig
 
     [$status] = $http('GET', '/api/swipe.php', null, [], $cookieAlice);
     assert_same(405, $status);
+
+    // Incomplete target profile must not be swipeable.
+    $incomplete = '76561198000000099';
+    $pdo->prepare('INSERT INTO users (steam_id, name, setup_complete) VALUES (?, ?, 0)')->execute([$incomplete, 'Incomplete']);
+    [$status] = $http('POST', '/api/swipe.php', '{"swiped_id":"' . $incomplete . '","action":"like"}', $origin, $cookieAlice);
+    assert_same(404, $status, 'incomplete target profiles should 404');
+    $pdo->prepare('DELETE FROM users WHERE steam_id = ?')->execute([$incomplete]);
 });
 
 test('a mutual like creates exactly one match and reveals the handle', function () use ($http, $pdo, $cookieAlice, $cookieBob, $bob, $origin) {

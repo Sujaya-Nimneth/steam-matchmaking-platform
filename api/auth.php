@@ -45,7 +45,7 @@ if (isset($_GET['demo_login'])) {
 
     $demoId = (string) $_GET['demo_login'];
 
-    if (!preg_match('/^\d{17,25}$/', $demoId)) {
+    if (!preg_match('/^\d{17}$/', $demoId)) {
         json_response(['error' => 'Invalid demo user'], 422);
     }
 

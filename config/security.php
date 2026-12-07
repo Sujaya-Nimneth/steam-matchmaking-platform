@@ -139,7 +139,10 @@ function json_response(array $payload, int $status = 200): never
  */
 function read_json_body(int $maxBytes = 10240): array
 {
-    $raw = file_get_contents('php://input') ?: '';
+    $raw = file_get_contents('php://input', false, null, 0, $maxBytes + 1);
+    if ($raw === false) {
+        $raw = '';
+    }
 
     if (strlen($raw) > $maxBytes) {
         json_response(['error' => 'Request body too large'], 413);

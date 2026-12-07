@@ -27,40 +27,72 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     $data = read_json_body();
 
-    $discord = trim((string) ($data['discord_handle'] ?? ''));
-    $playstyle = (string) ($data['playstyle'] ?? '');
-    $country = strtoupper(trim((string) ($data['country'] ?? '')));
-    $age = isset($data['age']) && $data['age'] !== '' ? (int) $data['age'] : null;
-    $languages = $data['languages'] ?? [];
+    $discordRaw = $data['discord_handle'] ?? '';
+    $playstyleRaw = $data['playstyle'] ?? '';
+    $countryRaw = $data['country'] ?? '';
+    $ageRaw = $data['age'] ?? null;
+    $languagesRaw = $data['languages'] ?? [];
+
+    if (!is_string($discordRaw)) {
+        json_response(['success' => false, 'error' => 'Discord handle must be a string', 'field' => 'discord_handle'], 422);
+    }
+    if (!is_string($playstyleRaw)) {
+        json_response(['success' => false, 'error' => 'Unknown playstyle', 'field' => 'playstyle'], 422);
+    }
+    if (!is_string($countryRaw)) {
+        json_response(['success' => false, 'error' => 'Country must be a two letter code', 'field' => 'country'], 422);
+    }
+
+    $discord = trim($discordRaw);
+    $playstyle = $playstyleRaw;
+    $country = strtoupper(trim($countryRaw));
+
+    $age = null;
+    if ($ageRaw !== null && $ageRaw !== '') {
+        if (is_int($ageRaw)) {
+            $age = $ageRaw;
+        } elseif (is_string($ageRaw) && preg_match('/^\d+$/', trim($ageRaw))) {
+            $age = (int) trim($ageRaw);
+        } else {
+            json_response(['success' => false, 'error' => 'Age must be between 13 and 99', 'field' => 'age'], 422);
+        }
+    }
 
     if ($discord === '') {
-        json_response(['success' => false, 'error' => 'Discord handle is required'], 422);
+        json_response(['success' => false, 'error' => 'Discord handle is required', 'field' => 'discord_handle'], 422);
     }
 
     if (mb_strlen($discord) > 64 || !preg_match('/^[A-Za-z0-9._#\-]+$/', $discord)) {
-        json_response(['success' => false, 'error' => 'Discord handle contains invalid characters'], 422);
+        json_response(['success' => false, 'error' => 'Discord handle contains invalid characters', 'field' => 'discord_handle'], 422);
     }
 
     if ($playstyle !== '' && !in_array($playstyle, PLAYSTYLES, true)) {
-        json_response(['success' => false, 'error' => 'Unknown playstyle'], 422);
+        json_response(['success' => false, 'error' => 'Unknown playstyle', 'field' => 'playstyle'], 422);
     }
 
     if ($country !== '' && !preg_match('/^[A-Z]{2}$/', $country)) {
-        json_response(['success' => false, 'error' => 'Country must be a two letter code'], 422);
+        json_response(['success' => false, 'error' => 'Country must be a two letter code', 'field' => 'country'], 422);
     }
 
     if ($age !== null && ($age < 13 || $age > 99)) {
-        json_response(['success' => false, 'error' => 'Age must be between 13 and 99'], 422);
+        json_response(['success' => false, 'error' => 'Age must be between 13 and 99', 'field' => 'age'], 422);
     }
 
-    if (!is_array($languages)) {
-        $languages = [];
+    if (!is_array($languagesRaw)) {
+        json_response(['success' => false, 'error' => 'Languages must be a list of strings', 'field' => 'languages'], 422);
     }
 
-    $languages = array_values(array_unique(array_filter(
-        array_map(static fn ($language) => trim((string) $language), $languages),
-        static fn (string $language) => $language !== '' && mb_strlen($language) <= 32
-    )));
+    $cleanedLanguages = [];
+    foreach ($languagesRaw as $language) {
+        if (!is_string($language)) {
+            json_response(['success' => false, 'error' => 'Languages must be a list of strings', 'field' => 'languages'], 422);
+        }
+        $trimmed = trim($language);
+        if ($trimmed !== '' && mb_strlen($trimmed) <= 32) {
+            $cleanedLanguages[] = $trimmed;
+        }
+    }
+    $languages = array_values(array_unique($cleanedLanguages));
 
     $stmt = $db->prepare('UPDATE users SET discord_handle = ?, playstyle = ?, languages = ?, age = ?, country = ?, setup_complete = 1 WHERE steam_id = ?');
     $stmt->execute([
