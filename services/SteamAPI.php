@@ -102,7 +102,6 @@ class SteamAPI
         $result = curl_exec($ch);
         $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
         $error = curl_error($ch);
-        curl_close($ch);
 
         if ($result === false || $status !== 200) {
             error_log(sprintf('Steam OpenID validation failed: status=%d error=%s', $status, $error));
