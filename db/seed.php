@@ -47,8 +47,8 @@ if ($existing > 0 && !$force) {
 // Deterministic demo data.
 mt_srand(42);
 
-/** @return int minutes of playtime, roughly log-distributed */
-$minutes = static fn (): int => (int) round(60 * exp(mt_rand(0, 100) / 100 * 5.5) / 100);
+/** @return int minutes of playtime, roughly log-distributed (~1 h to ~665 h) */
+$minutes = static fn (): int => (int) round(60 * exp(mt_rand(0, 100) / 100 * 6.5));
 
 $games = [
     730 => ['Counter-Strike 2', 10],
@@ -117,7 +117,7 @@ if (!is_dir($avatarDir)) {
 
 /** Write a flat monogram avatar and return its web path. */
 $makeAvatar = static function (string $steamId, string $name) use ($avatarDir, $hues, $inks): string {
-    $i = crc32($steamId) % count($hues);
+    $i = abs(crc32($steamId)) % count($hues);
     $ground = $hues[$i];
     $ink = $inks[$i];
     $initials = strtoupper(mb_substr(preg_replace('/[^A-Za-z0-9]/', '', $name) ?: 'P', 0, 2));
@@ -140,12 +140,6 @@ $makeAvatar = static function (string $steamId, string $name) use ($avatarDir, $
     return '/avatars/' . $steamId . '.svg';
 };
 
-// Wipe in FK-safe order.
-$db->exec('DELETE FROM matches');
-$db->exec('DELETE FROM swipes');
-$db->exec('DELETE FROM user_games');
-$db->exec('DELETE FROM users');
-
 $demoId = '76561198000000001';
 $demoGames = [
     730 => ['Counter-Strike 2', 96000, 480],
@@ -157,6 +151,12 @@ $demoGames = [
 
 try {
     $db->beginTransaction();
+
+    // Wipe in FK-safe order inside the transaction so a failure rolls back cleanly.
+    $db->exec('DELETE FROM matches');
+    $db->exec('DELETE FROM swipes');
+    $db->exec('DELETE FROM user_games');
+    $db->exec('DELETE FROM users');
 
     $userStmt = $db->prepare(
         'INSERT INTO users (steam_id, name, avatar, discord_handle, playstyle, languages, age, country, is_vac_banned, setup_complete)
@@ -187,7 +187,7 @@ try {
     $seededUsers = [];
 
     foreach ($names as $index => $name) {
-        $steamId = '7656119800000' . str_pad((string) (100 + $index), 5, '0', STR_PAD_LEFT);
+        $steamId = '765611980000' . str_pad((string) (100 + $index), 5, '0', STR_PAD_LEFT);
         $country = $countries[$index % count($countries)];
         $librarySize = mt_rand(6, 14);
         $picked = array_unique(array_map(static fn () => $bag[mt_rand(0, count($bag) - 1)], range(1, $librarySize + 4)));
@@ -231,7 +231,8 @@ try {
 
     $mutual = $seededUsers[$names[0]];
     $swipeStmt->execute([$demoId, $mutual, 'like']);
-    $matchStmt->execute([min($demoId, $mutual), max($demoId, $mutual)]);
+    $pair = strcmp($demoId, $mutual) <= 0 ? [$demoId, $mutual] : [$mutual, $demoId];
+    $matchStmt->execute($pair);
 
     $db->commit();
 } catch (Throwable $e) {
