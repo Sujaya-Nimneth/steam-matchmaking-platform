@@ -197,6 +197,18 @@ test('marks recent false when only one player played recently', function () {
     $b = [['app_id' => 570, 'name' => 'Dota 2', 'playtime_forever' => 600, 'playtime_2weeks' => 0]];
     $result = MatchEngine::calculateScore([], [], $a, $b);
     assert_same(false, $result['shared_games'][0]['recent']);
+    assert_same(0, $result['recent_shared_count']);
+    assert_same(0, $result['breakdown']['recency']);
+});
+
+test('includes breakdown sub-scores in calculation output', function () {
+    $a = [['app_id' => 570, 'name' => 'Dota 2', 'playtime_forever' => 600, 'playtime_2weeks' => 120]];
+    $result = MatchEngine::calculateScore(['playstyle' => 'Chill'], ['playstyle' => 'Chill'], $a, $a, 1, 1);
+    assert_same(100, $result['breakdown']['coverage']);
+    assert_same(100, $result['breakdown']['playtime']);
+    assert_same(100, $result['breakdown']['recency']);
+    assert_same(5, $result['breakdown']['playstyle_bonus']);
+    assert_same(1, $result['recent_shared_count']);
 });
 
 test('reports how many games were shared', function () use ($gamesA) {

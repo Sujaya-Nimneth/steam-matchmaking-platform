@@ -28,8 +28,21 @@ function install_error_handlers(): void
 
         if (!headers_sent()) {
             http_response_code(500);
-            header('Content-Type: application/json; charset=utf-8');
             header('Cache-Control: no-store');
+        }
+
+        $uri = (string) ($_SERVER['REQUEST_URI'] ?? '/');
+        $accept = (string) ($_SERVER['HTTP_ACCEPT'] ?? '');
+        if (!str_starts_with($uri, '/api/') && str_contains($accept, 'text/html')) {
+            if (!headers_sent()) {
+                header('Content-Type: text/html; charset=utf-8');
+            }
+            echo '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Error · LFG</title></head><body><main><h1>Something went wrong</h1><p>Please try again in a moment.</p></main></body></html>';
+            exit;
+        }
+
+        if (!headers_sent()) {
+            header('Content-Type: application/json; charset=utf-8');
         }
 
         echo json_encode(['error' => 'Internal server error'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
@@ -227,6 +240,18 @@ function rate_limit(string $bucket, int $limit, int $windowSeconds): void
 }
 
 /**
+ * Check whether the current session holds a valid, unexpired Steam login.
+ */
+function is_authenticated_session(): bool
+{
+    $authenticatedAt = (int) ($_SESSION['authenticated_at'] ?? 0);
+
+    return !empty($_SESSION['steam_id'])
+        && $authenticatedAt !== 0
+        && time() - $authenticatedAt <= 60 * 60 * 24 * 30;
+}
+
+/**
  * Require an authenticated session, returning the Steam ID.
  *
  * Sessions expire absolutely 30 days after login, so a leaked cookie has
@@ -234,9 +259,7 @@ function rate_limit(string $bucket, int $limit, int $windowSeconds): void
  */
 function require_auth(): string
 {
-    $authenticatedAt = (int) ($_SESSION['authenticated_at'] ?? 0);
-
-    if (empty($_SESSION['steam_id']) || $authenticatedAt === 0 || time() - $authenticatedAt > 60 * 60 * 24 * 30) {
+    if (!is_authenticated_session()) {
         $_SESSION = [];
         json_response(['error' => 'Not authenticated'], 401);
     }

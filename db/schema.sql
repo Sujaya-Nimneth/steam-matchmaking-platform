@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS swipes (
     action TEXT CHECK( action IN ('like', 'pass') ),
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (swiper_id, swiped_id),
+    CHECK (swiper_id != swiped_id),
     FOREIGN KEY (swiper_id) REFERENCES users(steam_id) ON DELETE CASCADE,
     FOREIGN KEY (swiped_id) REFERENCES users(steam_id) ON DELETE CASCADE
 );
@@ -38,6 +39,7 @@ CREATE TABLE IF NOT EXISTS matches (
     user2_id TEXT,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (user1_id, user2_id),
+    CHECK (user1_id < user2_id),
     FOREIGN KEY (user1_id) REFERENCES users(steam_id) ON DELETE CASCADE,
     FOREIGN KEY (user2_id) REFERENCES users(steam_id) ON DELETE CASCADE
 );

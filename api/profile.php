@@ -18,6 +18,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
     // languages is stored as a JSON array; deliver it decoded.
     $user['languages'] = json_decode((string) ($user['languages'] ?? '[]'), true) ?: [];
 
+    $countStmt = $db->prepare('SELECT COUNT(*) FROM user_games WHERE steam_id = ?');
+    $countStmt->execute([$steamId]);
+    $user['library_count'] = (int) $countStmt->fetchColumn();
+
     json_response($user);
 }
 

@@ -7,12 +7,49 @@ require __DIR__ . '/../services/MatchEngine.php';
 $steamId = require_auth();
 $db = DB::getConnection();
 
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    require_same_origin();
+    rate_limit('unmatch', 30, 60);
+
+    $data = read_json_body();
+    $action = $data['action'] ?? null;
+    $targetId = $data['steam_id'] ?? null;
+
+    if ($action !== 'unmatch' || !is_string($targetId) || !preg_match('/^\d{17}$/', $targetId) || $targetId === $steamId) {
+        json_response(['error' => 'Invalid unmatch request'], 422);
+    }
+
+    [$user1, $user2] = canonical_pair($steamId, $targetId);
+    $db->beginTransaction();
+    try {
+        $del = $db->prepare('DELETE FROM matches WHERE user1_id = ? AND user2_id = ?');
+        $del->execute([$user1, $user2]);
+
+        $pass = $db->prepare(
+            "INSERT INTO swipes (swiper_id, swiped_id, action) VALUES (?, ?, 'pass')
+             ON CONFLICT(swiper_id, swiped_id) DO UPDATE SET action = 'pass', created_at = CURRENT_TIMESTAMP"
+        );
+        $pass->execute([$steamId, $targetId]);
+        $db->commit();
+    } catch (Throwable $e) {
+        if ($db->inTransaction()) {
+            $db->rollBack();
+        }
+        throw $e;
+    }
+
+    json_response(['success' => true]);
+}
+
 if ($_SERVER['REQUEST_METHOD'] !== 'GET') {
     json_response(['error' => 'Method not allowed'], 405);
 }
 
 if (isset($_GET['list'])) {
-    json_response(['matches' => list_matches($db, $steamId)]);
+    rate_limit('matches_list', 60, 60);
+    $limit = max(1, min(100, (int) ($_GET['limit'] ?? 50)));
+    $offset = max(0, (int) ($_GET['offset'] ?? 0));
+    json_response(list_matches($db, $steamId, $limit, $offset));
 }
 
 // The discovery join is the most expensive read in the app.
@@ -170,6 +207,8 @@ foreach ($candidates as $candidateId => $candidate) {
         'age' => $candidate['age'],
         'score' => $matchData['score'],
         'shared_count' => $matchData['shared_count'],
+        'recent_shared_count' => $matchData['recent_shared_count'],
+        'breakdown' => $matchData['breakdown'],
         'shared_games' => $matchData['shared_games'],
     ];
 }
@@ -208,8 +247,12 @@ function candidate_library_sizes(PDO $db, array $steamIds): array
  * Confirmed matches for the current player, including the Discord handle that
  * is only revealed once both sides liked each other.
  */
-function list_matches(PDO $db, string $steamId): array
+function list_matches(PDO $db, string $steamId, int $limit = 50, int $offset = 0): array
 {
+    $countStmt = $db->prepare('SELECT COUNT(*) FROM matches WHERE user1_id = :me OR user2_id = :me');
+    $countStmt->execute([':me' => $steamId]);
+    $total = (int) $countStmt->fetchColumn();
+
     $stmt = $db->prepare("
         SELECT m.created_at,
                u.steam_id, u.name, u.avatar, u.playstyle, u.country, u.languages, u.discord_handle
@@ -218,9 +261,12 @@ function list_matches(PDO $db, string $steamId): array
           ON u.steam_id = CASE WHEN m.user1_id = :me THEN m.user2_id ELSE m.user1_id END
         WHERE m.user1_id = :me OR m.user2_id = :me
         ORDER BY m.created_at DESC
-        LIMIT 100
+        LIMIT :limit OFFSET :offset
     ");
-    $stmt->execute([':me' => $steamId]);
+    $stmt->bindValue(':me', $steamId, PDO::PARAM_STR);
+    $stmt->bindValue(':limit', $limit, PDO::PARAM_INT);
+    $stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
+    $stmt->execute();
 
     $matches = [];
 
@@ -238,5 +284,9 @@ function list_matches(PDO $db, string $steamId): array
         ];
     }
 
-    return $matches;
+    return [
+        'matches' => $matches,
+        'total' => $total,
+        'has_more' => ($offset + count($matches)) < $total,
+    ];
 }
