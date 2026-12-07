@@ -148,13 +148,21 @@ test('never exceeds 100', function () use ($gamesA) {
     assert_true($result['score'] <= 100, 'score must be capped at 100');
 });
 
-test('limits shared game details to three', function () use ($gamesA) {
-    $result = MatchEngine::calculateScore([], [], $gamesA, [
-        ['app_id' => 570, 'playtime_forever' => 100, 'playtime_2weeks' => 0],
-        ['app_id' => 730, 'playtime_forever' => 100, 'playtime_2weeks' => 0],
-        ['app_id' => 440, 'playtime_forever' => 100, 'playtime_2weeks' => 0],
-    ]);
-    assert_same(2, count($result['shared_games']));
+test('limits shared game details to three', function () {
+    $five = [];
+    for ($i = 1; $i <= 5; $i++) {
+        $five[] = ['app_id' => $i, 'name' => "Game {$i}", 'playtime_forever' => 600 * $i, 'playtime_2weeks' => 0];
+    }
+    $result = MatchEngine::calculateScore([], [], $five, $five);
+    assert_same(3, count($result['shared_games']));
+    assert_same(5, $result['shared_count']);
+});
+
+test('marks recent false when only one player played recently', function () {
+    $a = [['app_id' => 570, 'name' => 'Dota 2', 'playtime_forever' => 600, 'playtime_2weeks' => 120]];
+    $b = [['app_id' => 570, 'name' => 'Dota 2', 'playtime_forever' => 600, 'playtime_2weeks' => 0]];
+    $result = MatchEngine::calculateScore([], [], $a, $b);
+    assert_same(false, $result['shared_games'][0]['recent']);
 });
 
 test('reports how many games were shared', function () use ($gamesA) {
