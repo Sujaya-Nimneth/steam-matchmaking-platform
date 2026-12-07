@@ -64,8 +64,11 @@ it in production.
   match celebration that reveals the other player's Discord handle only on a
   mutual like. A failed swipe rolls the card back instead of losing it.
 - **The Library Ledger** — tapping the compatibility ring shows a "Why you
-  matched" breakdown built only from real payload fields: shared games, your
-  hours, their hours, and games both played recently.
+  matched" breakdown (coverage, playtime similarity, overlap depth, recent
+  activity, and playstyle bonus) alongside shared games, your hours, and theirs.
+- **Profile & match management** — edit your Discord handle, playstyle,
+  country, age, and spoken languages anytime, refresh your Steam library on
+  demand, or unmatch from the matches drawer.
 - **Server-side filters** — playstyle, country, spoken language and a
   "no VAC bans" toggle, applied in SQL before scoring. Filters, the matches
   drawer and the match overlay are deep-linkable and Back works.
@@ -137,7 +140,7 @@ reachable.
 **PHP 8.2+ · SQLite (WAL) · vanilla JS · plain CSS · zero runtime
 dependencies.** There is no composer.json, no npm install and no build step —
 the whole application is ~3,000 lines you can read in an afternoon, and the
-Docker image is plain `php:8.2-apache`. The one bundled font (IBM Plex Sans,
+Docker image is plain `php:8.4-apache`. The one bundled font (IBM Plex Sans,
 OFL) is served locally, so the app works with external requests blocked.
 
 ## API endpoints
@@ -213,20 +216,24 @@ walkthrough with TLS and backups.
 
 ```bash
 php tests/run.php
+node --test tests/frontend.mjs
 ```
 
 The suite is dependency-free like the app:
 
-- **Unit tests** — OpenID validation paths (including the forged
-  `claimed_id` attack), SQLite pragmas and every scoring rule.
+- **Unit tests** — OpenID validation paths (including forged `return_to`,
+  unsigned `claimed_id`, and nonce replay), SQLite pragmas and every scoring rule.
 - **HTTP integration tests** — boots the PHP built-in server against a
   seeded throwaway database and exercises the real request path: routing and
   private-directory 404s, authentication, same-origin enforcement, input
-  validation, swipe idempotency, mutual-match creation, deck filters, rate
-  limiting, logout and the `DEMO_MODE` guard.
+  validation, swipe idempotency, mutual-match creation, unmatching, deck filters,
+  rate limiting, logout and the `DEMO_MODE` guard.
+- **Frontend tests** — runs `public/app.js` in a Node `vm` harness to verify
+  escaping, safe avatar URLs, UTC date formatting, card stack depth indexing,
+  and failed-swipe rollback.
 
-CI (`.github/workflows/ci.yml`) lints all PHP and JS and runs the suite on
-PHP 8.2 and 8.3.
+CI (`.github/workflows/ci.yml`) lints all PHP and JS and runs both suites on
+PHP 8.2, 8.3 and 8.4.
 
 ## Roadmap
 
