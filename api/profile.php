@@ -92,17 +92,37 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $cleanedLanguages[] = $trimmed;
         }
     }
-    $languages = array_values(array_unique($cleanedLanguages));
+    $languages = normalize_languages($cleanedLanguages);
 
-    $stmt = $db->prepare('UPDATE users SET discord_handle = ?, playstyle = ?, languages = ?, age = ?, country = ?, setup_complete = 1 WHERE steam_id = ?');
-    $stmt->execute([
-        $discord,
-        $playstyle,
-        json_encode(array_slice($languages, 0, 10)),
-        $age,
-        $country,
-        $steamId,
-    ]);
+    $db->beginTransaction();
+    try {
+        $stmt = $db->prepare('UPDATE users SET discord_handle = ?, playstyle = ?, languages = ?, age = ?, country = ?, setup_complete = 1, last_updated = CURRENT_TIMESTAMP WHERE steam_id = ?');
+        $stmt->execute([
+            $discord,
+            $playstyle,
+            json_encode($languages, JSON_UNESCAPED_UNICODE),
+            $age,
+            $country,
+            $steamId,
+        ]);
+
+        $delLang = $db->prepare('DELETE FROM user_languages WHERE steam_id = ?');
+        $delLang->execute([$steamId]);
+
+        if ($languages !== []) {
+            $insLang = $db->prepare('INSERT OR IGNORE INTO user_languages (steam_id, language) VALUES (?, ?)');
+            foreach ($languages as $lang) {
+                $insLang->execute([$steamId, $lang]);
+            }
+        }
+
+        $db->commit();
+    } catch (Throwable $e) {
+        if ($db->inTransaction()) {
+            $db->rollBack();
+        }
+        throw $e;
+    }
 
     json_response(['success' => true]);
 }

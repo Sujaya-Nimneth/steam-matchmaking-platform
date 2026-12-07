@@ -54,9 +54,13 @@ $gameStmt = $pdo->prepare(
     'INSERT INTO user_games (steam_id, app_id, name, playtime_forever, playtime_2weeks)
      VALUES (?, ?, ?, ?, ?)'
 );
+$langStmt = $pdo->prepare('INSERT OR IGNORE INTO user_languages (steam_id, language) VALUES (?, ?)');
 
 foreach ($fixtures as [$steamId, $name, $discord, $country, $languages, $games]) {
     $userStmt->execute([$steamId, $name, '', $discord, 'Chill', json_encode($languages), 24, $country]);
+    foreach ($languages as $lang) {
+        $langStmt->execute([$steamId, $lang]);
+    }
 
     foreach ($games as $gameName => $playtime) {
         $gameStmt->execute([$steamId, $appIds[$gameName], $gameName, $playtime, 0]);
@@ -355,8 +359,8 @@ test('the deck only contains candidates with shared games and computes asymmetri
     }
 });
 
-test('the deck honours the language filter', function () use ($http, $cookieAlice, $bob) {
-    [, $body] = $http('GET', '/api/matches.php?language=German', null, [], $cookieAlice);
+test('the deck honours the language filter case-insensitively', function () use ($http, $cookieAlice, $bob) {
+    [, $body] = $http('GET', '/api/matches.php?language=german', null, [], $cookieAlice);
     $data = json_decode($body, true);
     assert_true(in_array($bob, array_column($data['matches'] ?? [], 'steam_id'), true), 'Bob speaks German');
 
@@ -375,13 +379,16 @@ test('the deck honours the country filter', function () use ($http, $cookieAlice
     assert_same([], $data['matches'] ?? []);
 });
 
-test('filters list the populated options', function () use ($http, $cookieAlice) {
+test('filters list the populated options and reject non-GET', function () use ($http, $cookieAlice, $origin) {
     [$status, $body] = $http('GET', '/api/filters.php', null, [], $cookieAlice);
     $data = json_decode($body, true);
     assert_same(200, $status);
     assert_same(['DE', 'US'], $data['countries'] ?? null);
     assert_same(['English', 'French', 'German'], $data['languages'] ?? null);
     assert_same(PLAYSTYLES, $data['playstyles'] ?? null);
+
+    [$postStatus] = $http('POST', '/api/filters.php', '{}', $origin, $cookieAlice);
+    assert_same(405, $postStatus);
 });
 
 test('swipes are validated', function () use ($http, $pdo, $cookieAlice, $alice, $origin) {

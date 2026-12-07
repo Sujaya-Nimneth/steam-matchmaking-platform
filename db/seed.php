@@ -166,6 +166,7 @@ try {
         'INSERT INTO user_games (steam_id, app_id, name, playtime_forever, playtime_2weeks)
          VALUES (?, ?, ?, ?, ?)'
     );
+    $langStmt = $db->prepare('INSERT OR IGNORE INTO user_languages (steam_id, language) VALUES (?, ?)');
 
     // The demo player: rich profile, high overlap with several others.
     $userStmt->execute([
@@ -174,11 +175,12 @@ try {
         $makeAvatar($demoId, 'DemoPlayer'),
         'demo_player',
         'Chill',
-        json_encode(['English']),
+        json_encode(['English'], JSON_UNESCAPED_UNICODE),
         23,
         'US',
         0,
     ]);
+    $langStmt->execute([$demoId, 'English']);
 
     foreach ($demoGames as $appId => [$name, $playtime, $recent]) {
         $gameStmt->execute([$demoId, $appId, $name, $playtime, $recent]);
@@ -198,12 +200,16 @@ try {
             $makeAvatar($steamId, $name),
             strtolower($name) . mt_rand(10, 99),
             PLAYSTYLES[$index % count(PLAYSTYLES)],
-            json_encode($countryLanguages[$country]),
+            json_encode($countryLanguages[$country], JSON_UNESCAPED_UNICODE),
             mt_rand(17, 42),
             $country,
             // Two banned players so the "no VAC" filter has something to hide.
             $index === 6 || $index === 19 ? 1 : 0,
         ]);
+
+        foreach ($countryLanguages[$country] as $lang) {
+            $langStmt->execute([$steamId, $lang]);
+        }
 
         foreach (array_slice($picked, 0, $librarySize) as $appId) {
             $gameStmt->execute([

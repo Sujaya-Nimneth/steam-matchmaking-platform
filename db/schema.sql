@@ -52,6 +52,15 @@ CREATE INDEX IF NOT EXISTS idx_swipes_swiped ON swipes(swiped_id, swiper_id, act
 -- Listing confirmed matches for either side of the pair.
 CREATE INDEX IF NOT EXISTS idx_matches_user2 ON matches(user2_id);
 
+CREATE TABLE IF NOT EXISTS user_languages (
+    steam_id TEXT NOT NULL,
+    language TEXT NOT NULL,
+    PRIMARY KEY (steam_id, language),
+    FOREIGN KEY (steam_id) REFERENCES users(steam_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_languages_lang ON user_languages(language, steam_id);
+
 -- Replay protection for OpenID 2.0 response_nonce values.
 CREATE TABLE IF NOT EXISTS openid_nonces (
     nonce TEXT PRIMARY KEY,

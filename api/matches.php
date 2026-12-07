@@ -54,12 +54,10 @@ if ($playstyle !== '' && in_array($playstyle, PLAYSTYLES, true)) {
     $filters[] = $playstyle;
 }
 
-// The language filter is applied during hydration on the bounded candidate
-// set: languages are stored as JSON arrays, so SQL-side matching is not
-// portable across SQLite builds.
 $language = trim((string) ($_GET['language'] ?? ''));
-if ($language !== '' && mb_strlen($language) > 32) {
-    $language = '';
+if ($language !== '' && mb_strlen($language, 'UTF-8') <= 32) {
+    $filterSql .= ' AND EXISTS (SELECT 1 FROM user_languages ul WHERE ul.steam_id = u.steam_id AND ul.language = ?) ';
+    $filters[] = mb_convert_case($language, MB_CASE_TITLE, 'UTF-8');
 }
 
 // Phase 1: rank every candidate that shares at least one game by overlap
@@ -111,22 +109,11 @@ if ($candidateIds !== []) {
     $stmt = $db->prepare($sql);
     $stmt->execute($mePos);
 
-    $excluded = [];
-
     while ($row = $stmt->fetch()) {
         $candidateId = $row['steam_id'];
 
-        if (isset($excluded[$candidateId])) {
-            continue;
-        }
-
         if (!isset($candidates[$candidateId])) {
             $languages = json_decode((string) ($row['languages'] ?? '[]'), true) ?: [];
-
-            if ($language !== '' && !in_array($language, $languages, true)) {
-                $excluded[$candidateId] = true;
-                continue;
-            }
 
             $candidates[$candidateId] = [
                 'steam_id' => $row['steam_id'],
