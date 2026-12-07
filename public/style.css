@@ -396,7 +396,23 @@ main#main { min-height: 100dvh; }
 .w-30 { width: 30%; }
 .w-20 { width: 20%; }
 .w-15 { width: 15%; }
-.ledger-note { margin-top: var(--space-6); }
+.ledger-note { margin-top: var(--space-4); }
+.ledger-detail {
+    border-top: 1px solid var(--rule);
+    padding-top: var(--space-3);
+}
+.breakdown-grid {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+}
+.breakdown-row {
+    display: flex;
+    justify-content: space-between;
+    font-size: var(--fs-xs);
+    color: var(--muted);
+}
+.breakdown-row .num { color: var(--accent); font-weight: 700; }
 
 /* ---- States --------------------------------------------------------- */
 
@@ -465,7 +481,17 @@ main#main { min-height: 100dvh; }
 .match-row .match-info span { font-size: var(--fs-xs); color: var(--muted); word-break: break-all; }
 .match-row .match-info .handle { color: var(--accent); }
 .match-row .match-date { font-size: var(--fs-xs); color: var(--faint); }
-.match-row > a { font-size: var(--fs-xs); white-space: nowrap; }
+.match-row-actions { display: flex; align-items: center; gap: var(--space-3); flex: none; }
+.match-row-actions > a { font-size: var(--fs-xs); white-space: nowrap; }
+.btn-inline {
+    background: transparent;
+    border: 0;
+    padding: var(--space-1) 0;
+    min-height: 32px;
+    font-size: var(--fs-xs);
+    color: var(--accent);
+}
+.btn-inline.danger { color: var(--negative); }
 .matches-empty { color: var(--muted); text-align: center; padding: var(--space-8) 0; font-size: var(--fs-sm); }
 
 /* Match celebration */
