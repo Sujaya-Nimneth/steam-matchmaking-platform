@@ -18,6 +18,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET') {
     // languages is stored as a JSON array; deliver it decoded.
     $user['languages'] = json_decode((string) ($user['languages'] ?? '[]'), true) ?: [];
 
+    $countStmt = $db->prepare('SELECT COUNT(*) FROM user_games WHERE steam_id = ?');
+    $countStmt->execute([$steamId]);
+    $user['library_count'] = (int) $countStmt->fetchColumn();
+
     json_response($user);
 }
 
@@ -92,17 +96,37 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $cleanedLanguages[] = $trimmed;
         }
     }
-    $languages = array_values(array_unique($cleanedLanguages));
+    $languages = normalize_languages($cleanedLanguages);
 
-    $stmt = $db->prepare('UPDATE users SET discord_handle = ?, playstyle = ?, languages = ?, age = ?, country = ?, setup_complete = 1 WHERE steam_id = ?');
-    $stmt->execute([
-        $discord,
-        $playstyle,
-        json_encode(array_slice($languages, 0, 10)),
-        $age,
-        $country,
-        $steamId,
-    ]);
+    $db->beginTransaction();
+    try {
+        $stmt = $db->prepare('UPDATE users SET discord_handle = ?, playstyle = ?, languages = ?, age = ?, country = ?, setup_complete = 1, last_updated = CURRENT_TIMESTAMP WHERE steam_id = ?');
+        $stmt->execute([
+            $discord,
+            $playstyle,
+            json_encode($languages, JSON_UNESCAPED_UNICODE),
+            $age,
+            $country,
+            $steamId,
+        ]);
+
+        $delLang = $db->prepare('DELETE FROM user_languages WHERE steam_id = ?');
+        $delLang->execute([$steamId]);
+
+        if ($languages !== []) {
+            $insLang = $db->prepare('INSERT OR IGNORE INTO user_languages (steam_id, language) VALUES (?, ?)');
+            foreach ($languages as $lang) {
+                $insLang->execute([$steamId, $lang]);
+            }
+        }
+
+        $db->commit();
+    } catch (Throwable $e) {
+        if ($db->inTransaction()) {
+            $db->rollBack();
+        }
+        throw $e;
+    }
 
     json_response(['success' => true]);
 }

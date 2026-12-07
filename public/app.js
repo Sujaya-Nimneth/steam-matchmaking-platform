@@ -61,7 +61,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const formatDate = (value) => {
         if (!value) return '';
-        const d = new Date(value);
+        const normalized = typeof value === 'string' && !value.includes('T') && !value.endsWith('Z')
+            ? value.replace(' ', 'T') + 'Z'
+            : value;
+        const d = new Date(normalized);
         if (Number.isNaN(d.getTime())) return '';
         try {
             return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(d);
@@ -113,11 +116,15 @@ document.addEventListener('DOMContentLoaded', () => {
         if (trigger && $(trigger)) $(trigger).setAttribute('aria-expanded', 'true');
     };
 
-    const closeDialog = (node, { restoreFocus = true } = {}) => {
+    const closeDialog = (node, { restoreFocus = true, syncUrl = true } = {}) => {
+        if (!node || node.classList.contains('hidden')) return;
         node.classList.add('hidden');
         const i = dialogStack.indexOf(node);
         if (i !== -1) dialogStack.splice(i, 1);
-        if (dialogStack.length === 0) setBackgroundInert(false);
+        if (dialogStack.length === 0) {
+            setBackgroundInert(false);
+            if (syncUrl) writeUrl({}, { replace: true });
+        }
         const trigger = node.dataset.trigger;
         if (trigger && $(trigger)) $(trigger).setAttribute('aria-expanded', 'false');
         if (restoreFocus && lastFocused && typeof lastFocused.focus === 'function') {
@@ -126,6 +133,12 @@ document.addEventListener('DOMContentLoaded', () => {
             if (dialogStack.length === 0) lastFocused.focus();
         }
     };
+
+    document.querySelectorAll('.overlay').forEach((overlay) => {
+        overlay.addEventListener('click', (event) => {
+            if (event.target === overlay) closeDialog(overlay);
+        });
+    });
 
     document.addEventListener('keydown', (event) => {
         const active = dialogStack[dialogStack.length - 1];
@@ -152,6 +165,7 @@ document.addEventListener('DOMContentLoaded', () => {
     let lastFilters = {};
     let prefetching = false;
     let filterOptionsLoaded = false;
+    const inFlightSwipes = new Set();
     const PREFETCH_THRESHOLD = 5;
 
     const cardStack = $('card-stack');
@@ -236,9 +250,63 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     const restoreViewFromUrl = () => {
-        const view = currentViewParam();
+        const params = new URLSearchParams(window.location.search);
+        const view = params.get('view');
         if (view === 'matches') openMatches();
         else if (view === 'filters') openFilters();
+        else if (view === 'match') {
+            const matchId = params.get('match');
+            if (matchId) {
+                loadMatchesCount().then((matches) => {
+                    const found = matches.find((m) => String(m.steam_id) === matchId);
+                    if (found) showMatchOverlay(found);
+                    else writeUrl({}, { replace: true });
+                });
+            }
+        }
+    };
+
+    const syncLibrary = async () => {
+        const btn = $('btn-sync-library');
+        const original = btn ? btn.innerHTML : '';
+        if (btn) {
+            btn.disabled = true;
+            btn.innerHTML = '<span class="btn-spinner" aria-hidden="true"></span> Refreshing…';
+        }
+        try {
+            const data = await api('/api/auth.php?sync=1', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: '{}'
+            });
+            if (currentUser) currentUser.library_count = data.library_count ?? currentUser.library_count;
+            toast('Steam library refreshed', 'success');
+            if (views.swipe?.classList.contains('active')) {
+                await loadMatches(lastFilters);
+            }
+        } catch (error) {
+            toast(error.message, 'error');
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.innerHTML = original;
+            }
+        }
+    };
+
+    const openProfileEditor = () => {
+        if (!currentUser) return;
+        $('setup-discord').value = currentUser.discord_handle || '';
+        $('setup-playstyle').value = currentUser.playstyle || 'Chill';
+        $('setup-age').value = currentUser.age ?? '';
+        $('setup-country').value = currentUser.country || '';
+        $('setup-languages').value = Array.isArray(currentUser.languages) ? currentUser.languages.join(', ') : '';
+        ['setup-discord', 'setup-age', 'setup-country'].forEach((id) => fieldError(id, ''));
+        setupErrors?.classList.add('hidden');
+        $('setup-cancel')?.classList.toggle('hidden', Number(currentUser.setup_complete) !== 1);
+        $('btn-sync-library')?.classList.remove('hidden');
+        showView('setup');
+        $('setup-discord')?.focus();
     };
 
     // ---- Profile setup (Phase 3: inline validation) --------------------
@@ -302,8 +370,10 @@ document.addEventListener('DOMContentLoaded', () => {
     if (setupForm) {
         ['setup-discord', 'setup-age', 'setup-country'].forEach((id) => {
             const el = $(id);
-            if (el) el.addEventListener('blur', () => { if (el.value.trim()) validateSetupField(id); });
+            if (el) el.addEventListener('blur', () => validateSetupField(id));
         });
+        $('setup-cancel')?.addEventListener('click', () => showView('swipe'));
+        $('btn-sync-library')?.addEventListener('click', syncLibrary);
         setupForm.addEventListener('submit', async (e) => {
             e.preventDefault();
             if (!validateSetup()) return;
@@ -313,28 +383,47 @@ document.addEventListener('DOMContentLoaded', () => {
             submit.disabled = true;
             submit.innerHTML = '<span class="btn-spinner" aria-hidden="true"></span> Saving…';
 
+            const discord = $('setup-discord').value.trim();
+            const playstyle = $('setup-playstyle').value;
+            const age = $('setup-age').value.trim();
+            const country = $('setup-country').value.trim().toUpperCase();
+            const languages = $('setup-languages').value.split(',').map((l) => l.trim()).filter(Boolean);
+
             try {
                 await api('/api/profile.php', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
-                        discord_handle: $('setup-discord').value.trim(),
-                        playstyle: $('setup-playstyle').value,
-                        age: $('setup-age').value,
-                        country: $('setup-country').value,
-                        languages: $('setup-languages').value.split(',').map((l) => l.trim()).filter(Boolean)
+                        discord_handle: discord,
+                        playstyle,
+                        age,
+                        country,
+                        languages
                     })
                 });
+                currentUser.discord_handle = discord;
+                currentUser.playstyle = playstyle;
+                currentUser.age = age === '' ? null : Number(age);
+                currentUser.country = country;
+                currentUser.languages = languages;
                 currentUser.setup_complete = 1;
+                lastFilters = filtersFromUrl();
                 showView('swipe');
                 loadMatchesCount();
                 await loadMatches(lastFilters);
                 toast('Profile saved', 'success');
             } catch (error) {
                 if (error.status === 422) {
-                    fieldError('setup-discord', error.message);
+                    const fieldMap = {
+                        discord_handle: 'setup-discord',
+                        age: 'setup-age',
+                        country: 'setup-country',
+                        playstyle: 'setup-playstyle'
+                    };
+                    const targetId = fieldMap[error.field] || 'setup-discord';
+                    fieldError(targetId, error.message);
                     setupErrors?.classList.remove('hidden');
-                    if (setupErrorsList) setupErrorsList.innerHTML = `<a href="#setup-discord">${escapeHtml(error.message)}</a>`;
+                    if (setupErrorsList) setupErrorsList.innerHTML = `<a href="#${targetId}">${escapeHtml(error.message)}</a>`;
                     setupErrors?.focus();
                 }
                 toast(error.message, 'error');
@@ -437,7 +526,7 @@ document.addEventListener('DOMContentLoaded', () => {
             <div class="stamp nope" aria-hidden="true">Pass</div>
             <div class="stamp like" aria-hidden="true">Like</div>
             <div class="card-image-wrap">
-                <img src="${escapeHtml(safeAvatar(match.avatar))}" alt="" draggable="false" loading="eager" decoding="async" fetchpriority="high" width="400" height="400">
+                <img src="${escapeHtml(safeAvatar(match.avatar))}" alt="" draggable="false" loading="${isTopCard ? 'eager' : 'lazy'}" decoding="async" ${isTopCard ? 'fetchpriority="high"' : ''} width="400" height="400">
                 <button class="score-ring" type="button" aria-expanded="false"
                         aria-label="${score}% compatibility. Show why you matched this player.">
                     <svg viewBox="0 0 68 68" aria-hidden="true" focusable="false">
@@ -461,10 +550,6 @@ document.addEventListener('DOMContentLoaded', () => {
             </div>`;
 
         const avatar = card.querySelector('.card-image-wrap img');
-        if (!isTopCard) {
-            avatar?.setAttribute('loading', 'lazy');
-            avatar?.removeAttribute('fetchpriority');
-        }
         avatar?.addEventListener('error', () => {
             if (avatar.src !== FALLBACK_AVATAR) avatar.src = FALLBACK_AVATAR;
         }, { once: true });
@@ -485,16 +570,34 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     };
 
+    const renderEmptyDeck = () => {
+        if (currentUser && Number(currentUser.library_count) === 0) {
+            renderState('empty', {
+                title: 'No played Steam games found',
+                body: 'Your Steam Game Details may be private. Make them public on Steam, then refresh your library.',
+                action: 'Refresh Steam library', onAction: syncLibrary
+            });
+        } else if (activeFilterCount() > 0) {
+            renderState('empty', {
+                title: 'No players match these filters',
+                body: 'Clear or widen your filters to see more players.',
+                action: 'Clear filters', onAction: () => loadMatches({})
+            });
+        } else {
+            renderState('empty', {
+                title: 'You have seen everyone for now',
+                body: 'Check back later for new players.',
+                action: 'Widen filters', onAction: () => openFilters()
+            });
+        }
+        updateLedger(null);
+    };
+
     const renderDeck = () => {
         detachSwipe();
         cardStack.innerHTML = '';
         if (matchQueue.length === 0) {
-            renderState('empty', {
-                title: 'You have seen everyone for now',
-                body: 'Widen your filters or check back later for new players.',
-                action: 'Widen filters', onAction: () => openFilters()
-            });
-            updateLedger(null);
+            renderEmptyDeck();
             return;
         }
         for (let i = matchQueue.length - 1; i >= 0; i--) {
@@ -508,8 +611,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // ---- "Why you matched" ledger --------------------------------------
 
-    let ledgerOpenFor = null;
-
     const updateLedger = (match) => {
         const scoreNode = $('ledger-score');
         const caption = $('ledger-caption');
@@ -521,27 +622,33 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         const games = Array.isArray(match.shared_games) ? match.shared_games : [];
         const sharedCount = Number(match.shared_count || games.length);
+        const recentCount = Number(match.recent_shared_count ?? games.filter((g) => g.recent).length);
         scoreNode.textContent = `${match.score}%`;
         caption.textContent = `${sharedCount} shared game${sharedCount === 1 ? '' : 's'} · ` +
-            `${games.filter((g) => g.recent).length} played by both in the last two weeks`;
+            `${recentCount} played by both in the last two weeks`;
     };
 
     const toggleLedger = (card, match, ring) => {
         const isOpen = ring.getAttribute('aria-expanded') === 'true';
         cardStack.querySelectorAll('.score-ring').forEach((r) => r.setAttribute('aria-expanded', 'false'));
         cardStack.querySelectorAll('.ledger-detail').forEach((n) => n.remove());
-        if (isOpen) { ledgerOpenFor = null; return; }
+        if (isOpen) return;
 
         ring.setAttribute('aria-expanded', 'true');
-        ledgerOpenFor = String(match.steam_id);
-        const games = Array.isArray(match.shared_games) ? match.shared_games : [];
+        const b = match.breakdown || {};
         const detail = document.createElement('div');
         detail.className = 'ledger-detail';
         detail.setAttribute('role', 'region');
         detail.setAttribute('aria-label', 'Why you matched');
-        detail.innerHTML = `<div class="games-list">${games.map(gameRowHtml).join('') ||
-            '<p class="field-hint">No shared games to show.</p>'}</div>` +
-            `<p class="field-hint ledger-note">Score: ${escapeHtml(match.score)}%. Weights: library coverage 35%, playtime 30%, overlap 20%, recent activity 15%.</p>`;
+        detail.innerHTML = `
+            <div class="breakdown-grid">
+                <div class="breakdown-row"><span>Library coverage (35%)</span><span class="num">${escapeHtml(b.coverage ?? 0)}%</span></div>
+                <div class="breakdown-row"><span>Playtime similarity (30%)</span><span class="num">${escapeHtml(b.playtime ?? 0)}%</span></div>
+                <div class="breakdown-row"><span>Overlap depth (20%)</span><span class="num">${escapeHtml(b.depth ?? 0)}%</span></div>
+                <div class="breakdown-row"><span>Recent activity (15%)</span><span class="num">${escapeHtml(b.recency ?? 0)}%</span></div>
+                ${b.playstyle_bonus ? `<div class="breakdown-row"><span>Playstyle match</span><span class="num">+${escapeHtml(b.playstyle_bonus)}</span></div>` : ''}
+            </div>
+            <p class="field-hint ledger-note">Total compatibility: ${escapeHtml(match.score)}%.</p>`;
         card.querySelector('.card-content')?.appendChild(detail);
         updateLedger(match);
     };
@@ -585,7 +692,10 @@ document.addEventListener('DOMContentLoaded', () => {
             const qs = new URLSearchParams(lastFilters).toString();
             const data = await api('/api/matches.php' + (qs ? '?' + qs : ''));
             const known = new Set(matchQueue.map((m) => String(m.steam_id)));
-            const extra = (data.matches || []).filter((m) => !known.has(String(m.steam_id)));
+            const extra = (data.matches || []).filter((m) => {
+                const id = String(m.steam_id);
+                return !known.has(id) && !inFlightSwipes.has(id);
+            });
             if (extra.length) {
                 matchQueue.push(...extra);
                 extra.forEach((m) => cardStack.prepend(createCard(m)));
@@ -605,19 +715,25 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     const attachSwipe = () => {
+        detachSwipe();
         const card = cardStack.lastElementChild;
         if (!card || !matchQueue.length) return;
 
         const matchData = matchQueue[0];
-        let startX = 0, currentX = 0, isDragging = false, frame = null;
+        let startX = 0, startY = 0, currentX = 0, isDragging = false;
+        let activePointerId = null, axisLocked = null, frame = null;
         const nopeStamp = card.querySelector('.stamp.nope');
         const likeStamp = card.querySelector('.stamp.like');
 
         const onPointerDown = (event) => {
             if (isSwiping || event.target.closest('.score-ring')) return;
+            if (event.pointerType === 'mouse' && event.button !== 0) return;
             isDragging = true;
+            activePointerId = event.pointerId ?? null;
             startX = event.clientX ?? 0;
-            card.classList.add('is-dragging');
+            startY = event.clientY ?? 0;
+            currentX = 0;
+            axisLocked = null;
         };
 
         const paint = () => {
@@ -632,14 +748,10 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         };
 
-        const onPointerMove = (event) => {
-            if (!isDragging) return;
-            currentX = (event.clientX ?? 0) - startX;
-            if (frame === null) frame = requestAnimationFrame(paint);
-        };
-
         const resetDrag = () => {
             isDragging = false;
+            activePointerId = null;
+            axisLocked = null;
             card.classList.remove('is-dragging');
             if (frame !== null) { cancelAnimationFrame(frame); frame = null; }
             card.style.transform = '';
@@ -648,15 +760,34 @@ document.addEventListener('DOMContentLoaded', () => {
             currentX = 0;
         };
 
-        const onPointerUp = () => {
-            if (!isDragging) return;
-            const distance = currentX;
+        const onPointerMove = (event) => {
+            if (!isDragging || (activePointerId !== null && event.pointerId !== activePointerId)) return;
+            const dx = (event.clientX ?? 0) - startX;
+            const dy = (event.clientY ?? 0) - startY;
+            if (axisLocked === null) {
+                if (Math.hypot(dx, dy) < 8) return;
+                if (Math.abs(dy) > Math.abs(dx)) {
+                    resetDrag();
+                    return;
+                }
+                axisLocked = 'x';
+                card.classList.add('is-dragging');
+            }
+            currentX = dx;
+            if (frame === null) frame = requestAnimationFrame(paint);
+        };
+
+        const onPointerUp = (event) => {
+            if (!isDragging || (activePointerId !== null && event.pointerId !== activePointerId)) return;
+            const distance = axisLocked === 'x' ? currentX : 0;
             resetDrag();
             if (distance > 100) commitSwipe(card, matchData, 'like');
             else if (distance < -100) commitSwipe(card, matchData, 'pass');
         };
 
-        const onPointerCancel = () => { if (isDragging) resetDrag(); };
+        const onPointerCancel = (event) => {
+            if (isDragging && (activePointerId === null || event.pointerId === activePointerId)) resetDrag();
+        };
 
         card.addEventListener('pointerdown', onPointerDown);
         window.addEventListener('pointermove', onPointerMove, { passive: true });
@@ -678,36 +809,36 @@ document.addEventListener('DOMContentLoaded', () => {
         isSwiping = true;
         detachSwipe();
 
+        const swipedId = String(matchData.steam_id);
+        inFlightSwipes.add(swipedId);
+
         card.classList.add('is-leaving');
         card.style.transform = `translateX(${action === 'like' ? '' : '-'}${window.innerWidth}px) rotate(${action === 'like' ? '' : '-'}24deg)`;
         card.style.opacity = '0';
 
         matchQueue.shift();
 
-        const finish = () => {
-            card.remove();
-            updateDepth();
-            if (matchQueue.length === 0) {
-                renderState('empty', {
-                    title: 'You have seen everyone for now',
-                    body: 'Widen your filters or check back later for new players.',
-                    action: 'Widen filters', onAction: () => openFilters()
-                });
-                updateLedger(null);
-            } else {
-                attachSwipe();
-                updateLedger(matchQueue[0]);
-            }
-            if (matchQueue.length <= PREFETCH_THRESHOLD) prefetch();
-            isSwiping = false;
-        };
+        const exitDone = new Promise((resolve) => {
+            setTimeout(() => {
+                card.remove();
+                updateDepth();
+                if (matchQueue.length === 0) {
+                    renderEmptyDeck();
+                } else {
+                    attachSwipe();
+                    updateLedger(matchQueue[0]);
+                }
+                isSwiping = false;
+                resolve();
+            }, 220);
+        });
 
-        setTimeout(finish, 220);
-        sendSwipe(matchData, action);
+        sendSwipe(matchData, action, exitDone);
     };
 
     // A failed swipe must not silently discard a candidate.
-    const sendSwipe = async (matchData, action) => {
+    const sendSwipe = async (matchData, action, exitDone) => {
+        const swipedId = String(matchData.steam_id);
         try {
             const data = await api('/api/swipe.php', {
                 method: 'POST',
@@ -723,7 +854,9 @@ document.addEventListener('DOMContentLoaded', () => {
         } catch (error) {
             console.error('Swipe API failed', error);
             toast(error.message, 'error');
-            if (!matchQueue.some((m) => String(m.steam_id) === String(matchData.steam_id))) {
+            await exitDone;
+            cardStack.querySelectorAll('.state').forEach((n) => n.remove());
+            if (!matchQueue.some((m) => String(m.steam_id) === swipedId)) {
                 matchQueue.unshift(matchData);
                 const restored = createCard(matchData, true);
                 cardStack.appendChild(restored);
@@ -732,6 +865,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 updateLedger(matchQueue[0]);
                 announce(`Could not save that swipe. ${matchData.name} is back in your deck.`);
             }
+        } finally {
+            inFlightSwipes.delete(swipedId);
+            if (matchQueue.length <= PREFETCH_THRESHOLD) prefetch();
         }
     };
 
@@ -744,6 +880,8 @@ document.addEventListener('DOMContentLoaded', () => {
     $('btn-pass')?.addEventListener('click', () => swipeFromButton('pass'));
     $('btn-like')?.addEventListener('click', () => swipeFromButton('like'));
 
+    $('btn-profile')?.addEventListener('click', openProfileEditor);
+
     $('btn-logout')?.addEventListener('click', async () => {
         try {
             await api('/api/auth.php?logout=1', {
@@ -755,6 +893,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     document.addEventListener('keydown', (event) => {
         if (dialogStack.length > 0 || !views.swipe?.classList.contains('active')) return;
+        if (event.metaKey || event.ctrlKey || event.altKey) return;
+        if (event.target && event.target.closest('input, select, textarea')) return;
         if (event.key === 'ArrowLeft') { event.preventDefault(); swipeFromButton('pass'); }
         else if (event.key === 'ArrowRight') { event.preventDefault(); swipeFromButton('like'); }
     });
@@ -766,9 +906,19 @@ document.addEventListener('DOMContentLoaded', () => {
     const showMatchOverlay = (data) => {
         $('match-name').textContent = data.name;
         $('match-title').textContent = `You matched with ${data.name}`;
-        $('match-avatar').src = safeAvatar(data.avatar);
-        $('my-avatar').src = safeAvatar(currentUser?.avatar);
-        $('match-discord').textContent = data.discord_handle || '—';
+        const theirAvatar = $('match-avatar');
+        const myAvatar = $('my-avatar');
+        theirAvatar.src = safeAvatar(data.avatar);
+        myAvatar.src = safeAvatar(currentUser?.avatar);
+        [theirAvatar, myAvatar].forEach((img) => {
+            img.addEventListener('error', () => {
+                if (img.src !== FALLBACK_AVATAR) img.src = FALLBACK_AVATAR;
+            }, { once: true });
+        });
+        const handle = data.discord_handle || '';
+        $('match-discord').textContent = handle || '—';
+        const copyBtn = $('btn-copy-discord');
+        if (copyBtn) copyBtn.disabled = !handle;
         const link = $('match-steam-link');
         if (link) link.href = data.steam_profile_url || '#';
         openDialog(matchOverlay);
@@ -777,11 +927,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
     $('btn-keep-swiping')?.addEventListener('click', () => {
         closeDialog(matchOverlay);
-        writeUrl({}, { replace: true });
     });
 
     $('btn-copy-discord')?.addEventListener('click', async () => {
         const handle = $('match-discord').textContent;
+        if (!handle || handle === '—') return;
         try {
             await navigator.clipboard.writeText(handle);
             toast('Copied', 'success');
@@ -828,6 +978,9 @@ document.addEventListener('DOMContentLoaded', () => {
             const avatar = document.createElement('img');
             avatar.src = safeAvatar(match.avatar);
             avatar.alt = ''; avatar.loading = 'lazy'; avatar.width = 44; avatar.height = 44;
+            avatar.addEventListener('error', () => {
+                if (avatar.src !== FALLBACK_AVATAR) avatar.src = FALLBACK_AVATAR;
+            }, { once: true });
 
             const info = document.createElement('div');
             info.className = 'match-info';
@@ -845,12 +998,62 @@ document.addEventListener('DOMContentLoaded', () => {
             info.append(name, handle, speaks);
             if (date.textContent) info.append(date);
 
+            const actions = document.createElement('div');
+            actions.className = 'match-row-actions';
+
+            if (match.discord_handle) {
+                const copyBtn = document.createElement('button');
+                copyBtn.type = 'button';
+                copyBtn.className = 'btn-inline';
+                copyBtn.textContent = 'Copy';
+                copyBtn.setAttribute('aria-label', `Copy Discord handle for ${match.name}`);
+                copyBtn.addEventListener('click', async () => {
+                    try {
+                        await navigator.clipboard.writeText(match.discord_handle);
+                        toast('Copied', 'success');
+                    } catch {
+                        toast('Could not copy', 'error');
+                    }
+                });
+                actions.appendChild(copyBtn);
+            }
+
             const link = document.createElement('a');
             link.href = match.steam_profile_url;
             link.target = '_blank'; link.rel = 'noopener noreferrer';
             link.textContent = 'Steam';
+            actions.appendChild(link);
 
-            item.append(avatar, info, link);
+            const unmatchBtn = document.createElement('button');
+            unmatchBtn.type = 'button';
+            unmatchBtn.className = 'btn-inline danger';
+            unmatchBtn.textContent = 'Unmatch';
+            unmatchBtn.setAttribute('aria-label', `Unmatch ${match.name}`);
+            unmatchBtn.addEventListener('click', async () => {
+                if (unmatchBtn.dataset.confirm !== '1') {
+                    unmatchBtn.dataset.confirm = '1';
+                    unmatchBtn.textContent = 'Confirm?';
+                    return;
+                }
+                unmatchBtn.disabled = true;
+                try {
+                    await api('/api/matches.php', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ action: 'unmatch', steam_id: match.steam_id })
+                    });
+                    toast(`Unmatched ${match.name}`, 'info');
+                    loadMatchesCount().then(renderMatches);
+                } catch (error) {
+                    toast(error.message, 'error');
+                    unmatchBtn.disabled = false;
+                    unmatchBtn.dataset.confirm = '';
+                    unmatchBtn.textContent = 'Unmatch';
+                }
+            });
+            actions.appendChild(unmatchBtn);
+
+            item.append(avatar, info, actions);
             matchesList.appendChild(item);
         });
     };
@@ -865,7 +1068,6 @@ document.addEventListener('DOMContentLoaded', () => {
     $('btn-matches')?.addEventListener('click', openMatches);
     $('btn-close-matches')?.addEventListener('click', () => {
         closeDialog(matchesOverlay);
-        writeUrl({}, { replace: true });
     });
 
     // ---- Filters -------------------------------------------------------
@@ -906,7 +1108,6 @@ document.addEventListener('DOMContentLoaded', () => {
     $('btn-filters')?.addEventListener('click', openFilters);
     $('btn-close-filters')?.addEventListener('click', () => {
         closeDialog(filterModal);
-        writeUrl({}, { replace: true });
     });
     $('btn-apply-filters')?.addEventListener('click', () => {
         const filters = {
@@ -922,9 +1123,9 @@ document.addEventListener('DOMContentLoaded', () => {
     // ---- Back / forward ------------------------------------------------
 
     window.addEventListener('popstate', () => {
-        closeDialog(matchesOverlay, { restoreFocus: false });
-        closeDialog(filterModal, { restoreFocus: false });
-        closeDialog(matchOverlay, { restoreFocus: false });
+        closeDialog(matchesOverlay, { restoreFocus: false, syncUrl: false });
+        closeDialog(filterModal, { restoreFocus: false, syncUrl: false });
+        closeDialog(matchOverlay, { restoreFocus: false, syncUrl: false });
         const nextFilters = filtersFromUrl();
         const changed = FILTER_KEYS.some((k) => (nextFilters[k] || '') !== (lastFilters[k] || ''));
         if (changed) loadMatches(nextFilters, { fromUrl: true });

@@ -33,6 +33,31 @@ if (isset($_GET['logout'])) {
     json_response(['success' => true]);
 }
 
+if (isset($_GET['sync'])) {
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+        json_response(['error' => 'Method not allowed'], 405);
+    }
+
+    require_same_origin();
+    $steamId = require_auth();
+    rate_limit('sync', 3, 300);
+
+    $config = require __DIR__ . '/../config/config.php';
+    if (getenv('DEMO_MODE') === '1' || $config['steam_api_key'] === '' || $config['steam_api_key'] === 'YOUR_STEAM_API_KEY_HERE') {
+        json_response(['error' => 'Steam library sync is unavailable in demo mode or without a Steam API key.'], 503);
+    }
+
+    $db = DB::getConnection();
+    $status = sync_user_from_steam($db, $steamApi, $steamId);
+    if ($status !== 'ok') {
+        json_response(['error' => 'Could not refresh your Steam library right now. Try again shortly.'], 502);
+    }
+
+    $countStmt = $db->prepare('SELECT COUNT(*) FROM user_games WHERE steam_id = ?');
+    $countStmt->execute([$steamId]);
+    json_response(['success' => true, 'library_count' => (int) $countStmt->fetchColumn()]);
+}
+
 // Demo login for local development, the seeded demo database and the test
 // suite. It is dead code unless DEMO_MODE=1 is set explicitly; production
 // deployments must never set it.

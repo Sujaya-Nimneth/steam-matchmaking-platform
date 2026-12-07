@@ -80,7 +80,19 @@ class MatchEngine
         }
 
         if ($sharedGames === 0) {
-            return ['score' => 0, 'shared_games' => [], 'shared_count' => 0];
+            return [
+                'score' => 0,
+                'shared_games' => [],
+                'shared_count' => 0,
+                'recent_shared_count' => 0,
+                'breakdown' => [
+                    'coverage' => 0,
+                    'depth' => 0,
+                    'playtime' => 0,
+                    'recency' => 0,
+                    'playstyle_bonus' => 0,
+                ],
+            ];
         }
 
         // How much of the smaller library overlaps: rewards genuinely similar
@@ -100,7 +112,8 @@ class MatchEngine
             + self::WEIGHT_RECENCY * $recency
         );
 
-        if (!empty($userA['playstyle']) && ($userA['playstyle'] ?? null) === ($userB['playstyle'] ?? null)) {
+        $playstyleMatched = !empty($userA['playstyle']) && ($userA['playstyle'] ?? null) === ($userB['playstyle'] ?? null);
+        if ($playstyleMatched) {
             $finalScore += self::PLAYSTYLE_BONUS;
         }
 
@@ -114,6 +127,14 @@ class MatchEngine
             'score' => (int) round($finalScore),
             'shared_games' => array_slice($gameDetails, 0, self::MAX_SHARED_GAME_DETAILS),
             'shared_count' => $sharedGames,
+            'recent_shared_count' => $recentlyPlayed,
+            'breakdown' => [
+                'coverage' => (int) round($coverage * 100),
+                'depth' => (int) round($depth * 100),
+                'playtime' => (int) round($playtimeScore * 100),
+                'recency' => (int) round($recency * 100),
+                'playstyle_bonus' => $playstyleMatched ? self::PLAYSTYLE_BONUS : 0,
+            ],
         ];
     }
 }

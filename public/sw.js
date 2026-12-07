@@ -1,5 +1,5 @@
 // public/sw.js
-const CACHE_NAME = 'lfg-static-v3';
+const CACHE_NAME = 'lfg-static-v4';
 const STATIC_ASSETS = [
     '/style.css',
     '/design-tokens.css',
@@ -48,7 +48,10 @@ self.addEventListener('fetch', (event) => {
     // out user keeps seeing the previous session's app shell.
     if (request.mode === 'navigate' || request.destination === 'document') {
         event.respondWith(
-            fetch(request).catch(() => caches.match('/offline.html'))
+            fetch(request).catch(async () => {
+                const offline = await caches.match('/offline.html');
+                return offline || new Response('Offline', { status: 503, headers: { 'Content-Type': 'text/plain' } });
+            })
         );
         return;
     }
@@ -66,7 +69,7 @@ self.addEventListener('fetch', (event) => {
                     }
                     return response;
                 })
-                .catch(() => cached);
+                .catch(() => cached || Response.error());
 
             return cached || network;
         })

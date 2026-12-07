@@ -54,9 +54,13 @@ $gameStmt = $pdo->prepare(
     'INSERT INTO user_games (steam_id, app_id, name, playtime_forever, playtime_2weeks)
      VALUES (?, ?, ?, ?, ?)'
 );
+$langStmt = $pdo->prepare('INSERT OR IGNORE INTO user_languages (steam_id, language) VALUES (?, ?)');
 
 foreach ($fixtures as [$steamId, $name, $discord, $country, $languages, $games]) {
     $userStmt->execute([$steamId, $name, '', $discord, 'Chill', json_encode($languages), 24, $country]);
+    foreach ($languages as $lang) {
+        $langStmt->execute([$steamId, $lang]);
+    }
 
     foreach ($games as $gameName => $playtime) {
         $gameStmt->execute([$steamId, $appIds[$gameName], $gameName, $playtime, 0]);
@@ -258,12 +262,13 @@ test('logout requires POST and a same-origin request', function () use ($http) {
     assert_same(403, $status, 'POST without Origin should be rejected');
 });
 
-test('profile GET returns the signed-in player', function () use ($http, $cookieAlice, $alice) {
+test('profile GET returns the signed-in player with library_count', function () use ($http, $cookieAlice, $alice) {
     [$status, $body] = $http('GET', '/api/profile.php', null, [], $cookieAlice);
     $data = json_decode($body, true);
     assert_same(200, $status);
     assert_same($alice, $data['steam_id'] ?? null);
     assert_same('alice_gg', $data['discord_handle'] ?? null);
+    assert_same(2, $data['library_count'] ?? null);
 });
 
 test('profile POST rejects cross-origin writes', function () use ($http, $cookieAlice, $base) {
@@ -355,8 +360,8 @@ test('the deck only contains candidates with shared games and computes asymmetri
     }
 });
 
-test('the deck honours the language filter', function () use ($http, $cookieAlice, $bob) {
-    [, $body] = $http('GET', '/api/matches.php?language=German', null, [], $cookieAlice);
+test('the deck honours the language filter case-insensitively', function () use ($http, $cookieAlice, $bob) {
+    [, $body] = $http('GET', '/api/matches.php?language=german', null, [], $cookieAlice);
     $data = json_decode($body, true);
     assert_true(in_array($bob, array_column($data['matches'] ?? [], 'steam_id'), true), 'Bob speaks German');
 
@@ -375,13 +380,16 @@ test('the deck honours the country filter', function () use ($http, $cookieAlice
     assert_same([], $data['matches'] ?? []);
 });
 
-test('filters list the populated options', function () use ($http, $cookieAlice) {
+test('filters list the populated options and reject non-GET', function () use ($http, $cookieAlice, $origin) {
     [$status, $body] = $http('GET', '/api/filters.php', null, [], $cookieAlice);
     $data = json_decode($body, true);
     assert_same(200, $status);
     assert_same(['DE', 'US'], $data['countries'] ?? null);
     assert_same(['English', 'French', 'German'], $data['languages'] ?? null);
     assert_same(PLAYSTYLES, $data['playstyles'] ?? null);
+
+    [$postStatus] = $http('POST', '/api/filters.php', '{}', $origin, $cookieAlice);
+    assert_same(405, $postStatus);
 });
 
 test('swipes are validated', function () use ($http, $pdo, $cookieAlice, $alice, $origin) {
@@ -433,12 +441,33 @@ test('repeated and conflicting swipes stay idempotent', function () use ($http, 
     assert_same(1, (int) $pdo->query('SELECT COUNT(*) FROM matches')->fetchColumn());
 });
 
-test('the match list shows confirmed matches', function () use ($http, $cookieAlice, $bob) {
+test('the match list shows confirmed matches with pagination metadata', function () use ($http, $cookieAlice, $bob) {
     [, $body] = $http('GET', '/api/matches.php?list=1', null, [], $cookieAlice);
     $data = json_decode($body, true);
     $ids = array_column($data['matches'] ?? [], 'steam_id');
     assert_same([$bob], $ids);
     assert_same('bob_gg', $data['matches'][0]['discord_handle'] ?? null);
+    assert_same(1, $data['total'] ?? null);
+    assert_same(false, $data['has_more'] ?? null);
+});
+
+test('unmatch removes the match and prevents immediate rematch', function () use ($http, $pdo, $cookieAlice, $bob, $origin) {
+    [$status] = $http('POST', '/api/matches.php', '{"action":"unmatch","steam_id":"' . $bob . '"}', $origin, $cookieAlice);
+    assert_same(200, $status);
+
+    [, $body] = $http('GET', '/api/matches.php?list=1', null, [], $cookieAlice);
+    $data = json_decode($body, true);
+    assert_same([], $data['matches'] ?? null);
+    assert_same(0, $data['total'] ?? null);
+
+    $stmt = $pdo->prepare('SELECT action FROM swipes WHERE swiper_id = ? AND swiped_id = ?');
+    $stmt->execute(['76561198000000001', $bob]);
+    assert_same('pass', $stmt->fetchColumn());
+});
+
+test('library sync rejects demo mode cleanly with 503', function () use ($http, $cookieAlice, $origin) {
+    [$status] = $http('POST', '/api/auth.php?sync=1', '{}', $origin, $cookieAlice);
+    assert_same(503, $status);
 });
 
 test('swiped players leave the deck', function () use ($http, $cookieAlice, $bob) {
