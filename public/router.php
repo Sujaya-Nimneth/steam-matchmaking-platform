@@ -14,8 +14,8 @@ declare(strict_types=1);
 $uri = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
 $uri = rawurldecode($uri);
 
-// Never expose dotfiles or private application directories.
-if (preg_match('#(^|/)\.#', $uri) || preg_match('#^/(config|db|services|tests|deploy|vendor)(/|$)#i', $uri)) {
+// Never expose dotfiles, private directories, or the router itself.
+if (preg_match('#(^|/)\.#', $uri) || preg_match('#^/(config|db|services|tests|deploy|vendor)(/|$)#i', $uri) || strcasecmp($uri, '/router.php') === 0) {
     http_response_code(404);
     header('Content-Type: text/plain; charset=utf-8');
     echo 'Not found';

@@ -60,7 +60,23 @@ function assert_same(mixed $expected, mixed $actual, string $message = ''): void
 
 echo "SteamAPI::validateLogin\n";
 
-$api = new SteamAPI();
+$api = new SteamAPI(static fn (string $url, string $body): string => "ns:http://specs.openid.net/auth/2.0\nis_valid:true\n");
+
+$validAssertion = static function () use ($api): array {
+    $now = gmdate('Y-m-d\TH:i:s\Z');
+    $steamId = 'https://steamcommunity.com/openid/id/76561198000000001';
+    return [
+        'openid_mode' => 'id_res',
+        'openid_op_endpoint' => 'https://steamcommunity.com/openid/login',
+        'openid_claimed_id' => $steamId,
+        'openid_identity' => $steamId,
+        'openid_return_to' => 'http://localhost:8000/api/auth.php',
+        'openid_response_nonce' => $now . 'unique' . bin2hex(random_bytes(4)),
+        'openid_assoc_handle' => 'handle-123',
+        'openid_signed' => 'signed,op_endpoint,claimed_id,identity,return_to,response_nonce,assoc_handle',
+        'openid_sig' => 'sig-xyz',
+    ];
+};
 
 test('rejects a non-id_res assertion', function () use ($api) {
     assert_same(null, $api->validateLogin(['openid_mode' => 'cancel']));
@@ -70,34 +86,52 @@ test('rejects a missing mode', function () use ($api) {
     assert_same(null, $api->validateLogin([]));
 });
 
-test('rejects an assertion without claimed_id', function () use ($api) {
-    assert_same(null, $api->validateLogin([
-        'openid_mode' => 'id_res',
-        'openid_assoc_handle' => 'h',
-        'openid_signed' => 'signed,op_endpoint',
-        'openid_sig' => 'sig',
-    ]));
+test('rejects an assertion without claimed_id', function () use ($api, $validAssertion) {
+    $p = $validAssertion();
+    unset($p['openid_claimed_id']);
+    assert_same(null, $api->validateLogin($p));
 });
 
-test('rejects an assertion where claimed_id is not signed', function () use ($api) {
-    // An attacker can control claimed_id while Steam only signs other fields.
-    assert_same(null, $api->validateLogin([
-        'openid_mode' => 'id_res',
-        'openid_assoc_handle' => 'h',
-        'openid_signed' => 'signed,op_endpoint,return_to',
-        'openid_sig' => 'sig',
-        'openid_claimed_id' => 'https://steamcommunity.com/openid/id/76561198000000001',
-    ]));
+test('rejects an assertion where claimed_id is not signed', function () use ($api, $validAssertion) {
+    $p = $validAssertion();
+    $p['openid_signed'] = 'signed,op_endpoint,identity,return_to,response_nonce,assoc_handle';
+    assert_same(null, $api->validateLogin($p));
 });
 
-test('rejects empty string fields', function () use ($api) {
-    assert_same(null, $api->validateLogin([
-        'openid_mode' => 'id_res',
-        'openid_assoc_handle' => '',
-        'openid_signed' => 'claimed_id',
-        'openid_sig' => 'sig',
-        'openid_claimed_id' => 'https://steamcommunity.com/openid/id/76561198000000001',
-    ]));
+test('rejects empty string fields', function () use ($api, $validAssertion) {
+    $p = $validAssertion();
+    $p['openid_assoc_handle'] = '';
+    assert_same(null, $api->validateLogin($p));
+});
+
+test('rejects wrong op_endpoint', function () use ($api, $validAssertion) {
+    $p = $validAssertion();
+    $p['openid_op_endpoint'] = 'https://evil.example/openid';
+    assert_same(null, $api->validateLogin($p));
+});
+
+test('rejects forged return_to from another site', function () use ($api, $validAssertion) {
+    $p = $validAssertion();
+    $p['openid_return_to'] = 'https://other-site.example/callback';
+    assert_same(null, $api->validateLogin($p));
+});
+
+test('rejects mismatched identity and claimed_id', function () use ($api, $validAssertion) {
+    $p = $validAssertion();
+    $p['openid_identity'] = 'https://steamcommunity.com/openid/id/76561198000000002';
+    assert_same(null, $api->validateLogin($p));
+});
+
+test('rejects stale response_nonce', function () use ($api, $validAssertion) {
+    $p = $validAssertion();
+    $p['openid_response_nonce'] = gmdate('Y-m-d\TH:i:s\Z', time() - 600) . 'old';
+    assert_same(null, $api->validateLogin($p));
+});
+
+test('accepts a valid signed assertion and rejects its replay', function () use ($api, $validAssertion) {
+    $p = $validAssertion();
+    assert_same('76561198000000001', $api->validateLogin($p));
+    assert_same(null, $api->validateLogin($p), 'replayed nonce must be rejected');
 });
 
 echo "\nDB\n";

@@ -45,7 +45,7 @@ if (isset($_GET['demo_login'])) {
 
     $demoId = (string) $_GET['demo_login'];
 
-    if (!preg_match('/^\d{17,25}$/', $demoId)) {
+    if (!preg_match('/^\d{17}$/', $demoId)) {
         json_response(['error' => 'Invalid demo user'], 422);
     }
 
@@ -79,80 +79,21 @@ if ($mode !== null) {
     $steamId = $steamApi->validateLogin($_GET);
 
     if ($steamId === null) {
-        json_response(['error' => 'Steam authentication failed. Please try again.'], 401);
+        header('Location: /?auth=failed');
+        exit;
     }
-
-    // Summary, bans, owned games and recent games in one concurrent round trip.
-    $bundle = $steamApi->getProfileBundle($steamId);
-    $summary = $bundle['summary'];
-
-    if ($summary === null) {
-        json_response(['error' => 'Could not load your Steam profile. Please try again.'], 502);
-    }
-
-    $bans = $bundle['bans'];
-    $ownedGames = $bundle['owned_games'];
-    $recentGames = $bundle['recent_games'];
 
     $db = DB::getConnection();
+    $syncStatus = sync_user_from_steam($db, $steamApi, $steamId);
 
-    $isVacBanned = !empty($bans['VACBanned']) ? 1 : 0;
-    $name = (string) ($summary['personaname'] ?? 'Unknown');
-    $avatar = (string) ($summary['avatarfull'] ?? '');
-
-    $stmt = $db->prepare('SELECT steam_id FROM users WHERE steam_id = ?');
-    $stmt->execute([$steamId]);
-
-    if ($stmt->fetch()) {
-        $stmt = $db->prepare('UPDATE users SET name = ?, avatar = ?, is_vac_banned = ?, last_updated = CURRENT_TIMESTAMP WHERE steam_id = ?');
-        $stmt->execute([$name, $avatar, $isVacBanned, $steamId]);
-    } else {
-        $stmt = $db->prepare('INSERT INTO users (steam_id, name, avatar, is_vac_banned) VALUES (?, ?, ?, ?)');
-        $stmt->execute([$steamId, $name, $avatar, $isVacBanned]);
+    if ($syncStatus === 'unavailable') {
+        header('Location: /?auth=unavailable');
+        exit;
     }
 
-    $recentMap = [];
-    foreach ($recentGames as $recent) {
-        $recentMap[$recent['appid']] = $recent['playtime_2weeks'] ?? 0;
-    }
-
-    $db->beginTransaction();
-
-    try {
-        $rows = [];
-
-        foreach ($ownedGames as $game) {
-            $playtimeForever = (int) ($game['playtime_forever'] ?? 0);
-
-            // Games never played add noise and storage without improving matches.
-            if ($playtimeForever <= 0) {
-                continue;
-            }
-
-            $rows[] = [
-                $steamId,
-                (int) $game['appid'],
-                mb_substr((string) ($game['name'] ?? ''), 0, 200),
-                $playtimeForever,
-                (int) ($recentMap[$game['appid']] ?? 0),
-            ];
-        }
-
-        // One multi-row statement per 150 games instead of one execute per
-        // game: a 3,000-title library drops from ~3,000 round trips to ~20.
-        // 750 bound parameters stays under SQLite's 999-variable default.
-        foreach (array_chunk($rows, 150) as $chunk) {
-            $placeholders = implode(',', array_fill(0, count($chunk), '(?, ?, ?, ?, ?)'));
-
-            $stmt = $db->prepare("INSERT OR REPLACE INTO user_games (steam_id, app_id, name, playtime_forever, playtime_2weeks) VALUES {$placeholders}");
-            $stmt->execute(array_merge(...$chunk));
-        }
-
-        $db->commit();
-    } catch (Throwable $e) {
-        $db->rollBack();
-        error_log('Failed to sync Steam library: ' . $e->getMessage());
-        json_response(['error' => 'Could not save your Steam library. Please try again.'], 500);
+    if ($syncStatus !== 'ok') {
+        header('Location: /?auth=failed');
+        exit;
     }
 
     // Rotate the session ID so a pre-login session cannot be reused.
@@ -166,3 +107,100 @@ if ($mode !== null) {
 
 header('Location: ' . $steamApi->getLoginUrl());
 exit;
+
+/**
+ * Fetch the player's Steam profile, ban status, and game library, and apply
+ * them atomically. Preserves existing VAC ban status and game library if the
+ * corresponding Steam endpoint fails transiently.
+ *
+ * @return 'ok'|'unavailable'|'error'
+ */
+function sync_user_from_steam(PDO $db, SteamAPI $steamApi, string $steamId): string
+{
+    $bundle = $steamApi->getProfileBundle($steamId);
+    $summary = $bundle['summary'];
+
+    if ($summary === null) {
+        return 'unavailable';
+    }
+
+    $bans = $bundle['bans'];
+    $ownedGames = $bundle['owned_games'];
+    $recentGames = $bundle['recent_games'] ?? [];
+
+    $name = (string) ($summary['personaname'] ?? 'Unknown');
+    $avatar = (string) ($summary['avatarfull'] ?? '');
+
+    $recentMap = [];
+    foreach ($recentGames as $recent) {
+        $recentMap[$recent['appid']] = $recent['playtime_2weeks'] ?? 0;
+    }
+
+    $db->beginTransaction();
+
+    try {
+        if ($bans !== null) {
+            $isVacBanned = !empty($bans['VACBanned']) ? 1 : 0;
+            $stmt = $db->prepare(
+                'INSERT INTO users (steam_id, name, avatar, is_vac_banned)
+                 VALUES (?, ?, ?, ?)
+                 ON CONFLICT(steam_id) DO UPDATE SET
+                     name = excluded.name,
+                     avatar = excluded.avatar,
+                     is_vac_banned = excluded.is_vac_banned,
+                     last_updated = CURRENT_TIMESTAMP'
+            );
+            $stmt->execute([$steamId, $name, $avatar, $isVacBanned]);
+        } else {
+            // Preserve existing is_vac_banned when GetPlayerBans fails transiently.
+            $stmt = $db->prepare(
+                'INSERT INTO users (steam_id, name, avatar, is_vac_banned)
+                 VALUES (?, ?, ?, 0)
+                 ON CONFLICT(steam_id) DO UPDATE SET
+                     name = excluded.name,
+                     avatar = excluded.avatar,
+                     last_updated = CURRENT_TIMESTAMP'
+            );
+            $stmt->execute([$steamId, $name, $avatar]);
+        }
+
+        if ($ownedGames !== null) {
+            $del = $db->prepare('DELETE FROM user_games WHERE steam_id = ?');
+            $del->execute([$steamId]);
+
+            $rows = [];
+            foreach ($ownedGames as $game) {
+                $playtimeForever = (int) ($game['playtime_forever'] ?? 0);
+
+                // Games never played add noise and storage without improving matches.
+                if ($playtimeForever <= 0) {
+                    continue;
+                }
+
+                $rows[] = [
+                    $steamId,
+                    (int) $game['appid'],
+                    mb_substr((string) ($game['name'] ?? ''), 0, 200),
+                    $playtimeForever,
+                    (int) ($recentMap[$game['appid']] ?? 0),
+                ];
+            }
+
+            // One multi-row statement per 150 games stays under SQLite's 999-variable limit.
+            foreach (array_chunk($rows, 150) as $chunk) {
+                $placeholders = implode(',', array_fill(0, count($chunk), '(?, ?, ?, ?, ?)'));
+                $stmt = $db->prepare("INSERT OR REPLACE INTO user_games (steam_id, app_id, name, playtime_forever, playtime_2weeks) VALUES {$placeholders}");
+                $stmt->execute(array_merge(...$chunk));
+            }
+        }
+
+        $db->commit();
+        return 'ok';
+    } catch (Throwable $e) {
+        if ($db->inTransaction()) {
+            $db->rollBack();
+        }
+        error_log('Failed to sync Steam library: ' . $e->getMessage());
+        return 'error';
+    }
+}

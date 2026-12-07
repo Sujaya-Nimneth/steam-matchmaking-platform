@@ -15,3 +15,9 @@ const PLAYSTYLE_LABELS = [
     'Tryhard' => 'Tryhard',
     'Toxic-Free' => 'Toxic-Free',
 ];
+
+/** Order two Steam IDs deterministically using byte-wise string comparison. */
+function canonical_pair(string $a, string $b): array
+{
+    return strcmp($a, $b) <= 0 ? [$a, $b] : [$b, $a];
+}

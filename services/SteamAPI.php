@@ -9,12 +9,17 @@ class SteamAPI
 
     private string $apiKey;
     private string $baseUrl;
+    /** @var ?callable */
+    private $httpPost;
+    private ?PDO $db;
 
-    public function __construct()
+    public function __construct(?callable $httpPost = null, ?PDO $db = null)
     {
         $config = require __DIR__ . '/../config/config.php';
         $this->apiKey = (string) $config['steam_api_key'];
         $this->baseUrl = (string) $config['base_url'];
+        $this->httpPost = $httpPost;
+        $this->db = $db;
     }
 
     public function getLoginUrl(): string
@@ -34,8 +39,9 @@ class SteamAPI
     /**
      * Verify a Steam OpenID assertion and return the 64-bit Steam ID.
      *
-     * Returns null when the response is not a successful assertion, when the
-     * signature does not cover claimed_id, or when Steam rejects it.
+     * Returns null when the response is not a successful assertion, when
+     * required OpenID 2.0 fields are missing/unsigned/mismatched, when the
+     * nonce is stale or replayed, or when Steam rejects it.
      */
     public function validateLogin(array $params): ?string
     {
@@ -43,18 +49,56 @@ class SteamAPI
             return null;
         }
 
-        $required = ['openid_assoc_handle', 'openid_signed', 'openid_sig', 'openid_claimed_id'];
+        $required = [
+            'openid_op_endpoint',
+            'openid_claimed_id',
+            'openid_identity',
+            'openid_return_to',
+            'openid_response_nonce',
+            'openid_assoc_handle',
+            'openid_signed',
+            'openid_sig',
+        ];
         foreach ($required as $key) {
             if (!isset($params[$key]) || !is_string($params[$key]) || $params[$key] === '') {
                 return null;
             }
         }
 
-        // Without this check an attacker can supply any claimed_id while
-        // Steam only signs the fields it was asked to sign.
-        $signedFields = array_map('trim', explode(',', $params['openid_signed']));
-        if (!in_array('claimed_id', $signedFields, true)) {
+        if ($params['openid_op_endpoint'] !== self::OPENID_ENDPOINT) {
             return null;
+        }
+
+        if ($params['openid_return_to'] !== $this->baseUrl . '/api/auth.php') {
+            return null;
+        }
+
+        if ($params['openid_identity'] !== $params['openid_claimed_id']) {
+            return null;
+        }
+
+        if (!preg_match('#^https://steamcommunity\.com/openid/id/(\d{17})$#', $params['openid_claimed_id'], $matches)) {
+            return null;
+        }
+
+        $nonce = $params['openid_response_nonce'];
+        if (strlen($nonce) > 255 || !preg_match('/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)/', $nonce, $nonceMatch)) {
+            return null;
+        }
+
+        $nonceTime = DateTimeImmutable::createFromFormat('Y-m-d\TH:i:s\Z', $nonceMatch[1], new DateTimeZone('UTC'));
+        if ($nonceTime === false || abs(time() - $nonceTime->getTimestamp()) > 300) {
+            return null;
+        }
+
+        // Without this check an attacker can supply any claimed_id or return_to
+        // while Steam only signs the fields it was asked to sign.
+        $signedFields = array_map('trim', explode(',', $params['openid_signed']));
+        $mustSign = ['op_endpoint', 'claimed_id', 'identity', 'return_to', 'response_nonce', 'assoc_handle'];
+        foreach ($mustSign as $field) {
+            if (!in_array($field, $signedFields, true)) {
+                return null;
+            }
         }
 
         $validateParams = [
@@ -66,23 +110,43 @@ class SteamAPI
         ];
 
         foreach ($signedFields as $field) {
+            if ($field === 'mode') {
+                continue;
+            }
             $key = 'openid_' . str_replace('.', '_', $field);
             if (isset($params[$key]) && is_string($params[$key])) {
                 $validateParams['openid.' . $field] = $params[$key];
             }
         }
 
-        $result = $this->post(self::OPENID_ENDPOINT, http_build_query($validateParams));
+        $body = http_build_query($validateParams);
+        $result = $this->httpPost !== null
+            ? ($this->httpPost)(self::OPENID_ENDPOINT, $body)
+            : $this->post(self::OPENID_ENDPOINT, $body);
 
-        if ($result === null || !preg_match('/^is_valid\s*:\s*true/im', $result)) {
+        if (!is_string($result) || !preg_match('/^is_valid\s*:\s*true/im', $result)) {
             return null;
         }
 
-        if (!preg_match('#^https://steamcommunity\.com/openid/id/(\d{17,25})$#', $params['openid_claimed_id'], $matches)) {
+        if (!$this->consumeNonce($nonce, $nonceTime->getTimestamp() + 300)) {
             return null;
         }
 
         return $matches[1];
+    }
+
+    private function consumeNonce(string $nonce, int $expiresAt): bool
+    {
+        $db = $this->db ?? DB::getConnection();
+        $now = time();
+
+        $prune = $db->prepare('DELETE FROM openid_nonces WHERE expires_at < ?');
+        $prune->execute([$now]);
+
+        $insert = $db->prepare('INSERT OR IGNORE INTO openid_nonces (nonce, expires_at) VALUES (?, ?)');
+        $insert->execute([$nonce, $expiresAt]);
+
+        return $insert->rowCount() === 1;
     }
 
     private function post(string $url, string $body): ?string
@@ -200,8 +264,8 @@ class SteamAPI
         return [
             'summary' => $results['summary']['response']['players'][0] ?? null,
             'bans' => $results['bans']['players'][0] ?? null,
-            'owned_games' => $results['owned']['response']['games'] ?? [],
-            'recent_games' => $results['recent']['response']['games'] ?? [],
+            'owned_games' => is_array($results['owned']) ? ($results['owned']['response']['games'] ?? []) : null,
+            'recent_games' => is_array($results['recent']) ? ($results['recent']['response']['games'] ?? []) : null,
         ];
     }
 }

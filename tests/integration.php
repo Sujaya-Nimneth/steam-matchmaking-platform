@@ -224,11 +224,17 @@ test('renders unknown pages as the SPA', function () use ($http) {
     assert_true(str_contains($body, '<html'), 'unknown paths should fall back to the shell');
 });
 
-test('blocks private directories and dotfiles', function () use ($http) {
-    foreach (['/config/config.php', '/db/schema.sql', '/services/MatchEngine.php', '/tests/run.php', '/deploy/apache.conf', '/.gitignore'] as $path) {
+test('blocks private directories, dotfiles, and direct router.php', function () use ($http) {
+    foreach (['/config/config.php', '/db/schema.sql', '/services/MatchEngine.php', '/tests/run.php', '/deploy/apache.conf', '/.gitignore', '/router.php'] as $path) {
         [$status] = $http('GET', $path);
         assert_same(404, $status, "{$path} must not be reachable");
     }
+});
+
+test('renders auth notices on guest login view', function () use ($http) {
+    [$status, $body] = $http('GET', '/?auth=cancelled');
+    assert_same(200, $status);
+    assert_true(str_contains($body, 'Steam sign-in was cancelled'), 'auth=cancelled notice should render');
 });
 
 test('404s unknown API routes as JSON', function () use ($http) {
@@ -260,18 +266,35 @@ test('profile GET returns the signed-in player', function () use ($http, $cookie
     assert_same('alice_gg', $data['discord_handle'] ?? null);
 });
 
-test('profile POST rejects cross-origin writes', function () use ($http, $cookieAlice) {
+test('profile POST rejects cross-origin writes', function () use ($http, $cookieAlice, $base) {
     [$status] = $http('POST', '/api/profile.php', '{"discord_handle":"x"}', ['Content-Type' => 'application/json'], $cookieAlice);
-    assert_same(403, $status);
+    assert_same(403, $status, 'missing origin should be rejected');
+
+    [$status] = $http('POST', '/api/profile.php', '{"discord_handle":"x"}', ['Origin' => 'http://127.0.0.1:9999', 'Content-Type' => 'application/json'], $cookieAlice);
+    assert_same(403, $status, 'cross-port origin should be rejected');
+
+    $httpsOrigin = str_replace('http://', 'https://', $base);
+    [$status] = $http('POST', '/api/profile.php', '{"discord_handle":"x"}', ['Origin' => $httpsOrigin, 'Content-Type' => 'application/json'], $cookieAlice);
+    assert_same(403, $status, 'cross-scheme origin should be rejected');
+});
+
+test('CSP locks fonts and styles to self', function () use ($http) {
+    [, , $headers] = $http('GET', '/');
+    assert_true(str_contains($headers, "font-src 'self'"), 'font-src should be locked to self');
+    assert_true(!str_contains($headers, 'fonts.googleapis.com'), 'unused Google Fonts origin should not be in CSP');
 });
 
 test('profile POST validates every field', function () use ($http, $cookieCarol, $origin) {
     $cases = [
         'missing discord' => '{"playstyle":"Chill"}',
+        'non-string discord' => '{"discord_handle":["bad"]}',
         'invalid discord characters' => '{"discord_handle":"bad handle!"}',
         'unknown playstyle' => '{"discord_handle":"ok_user","playstyle":"Sweaty"}',
         'bad country' => '{"discord_handle":"ok_user","country":"USA"}',
         'out-of-range age' => '{"discord_handle":"ok_user","age":5}',
+        'non-numeric age string' => '{"discord_handle":"ok_user","age":"25abc"}',
+        'non-array languages' => '{"discord_handle":"ok_user","languages":"English"}',
+        'nested array language' => '{"discord_handle":"ok_user","languages":[["English"]]}',
     ];
 
     foreach ($cases as $label => $payload) {
@@ -361,7 +384,7 @@ test('filters list the populated options', function () use ($http, $cookieAlice)
     assert_same(PLAYSTYLES, $data['playstyles'] ?? null);
 });
 
-test('swipes are validated', function () use ($http, $cookieAlice, $alice, $origin) {
+test('swipes are validated', function () use ($http, $pdo, $cookieAlice, $alice, $origin) {
     [$status] = $http('POST', '/api/swipe.php', '{"swiped_id":"' . $alice . '","action":"like"}', $origin, $cookieAlice);
     assert_same(422, $status, 'self swipes should be rejected');
 
@@ -373,6 +396,13 @@ test('swipes are validated', function () use ($http, $cookieAlice, $alice, $orig
 
     [$status] = $http('GET', '/api/swipe.php', null, [], $cookieAlice);
     assert_same(405, $status);
+
+    // Incomplete target profile must not be swipeable.
+    $incomplete = '76561198000000099';
+    $pdo->prepare('INSERT INTO users (steam_id, name, setup_complete) VALUES (?, ?, 0)')->execute([$incomplete, 'Incomplete']);
+    [$status] = $http('POST', '/api/swipe.php', '{"swiped_id":"' . $incomplete . '","action":"like"}', $origin, $cookieAlice);
+    assert_same(404, $status, 'incomplete target profiles should 404');
+    $pdo->prepare('DELETE FROM users WHERE steam_id = ?')->execute([$incomplete]);
 });
 
 test('a mutual like creates exactly one match and reveals the handle', function () use ($http, $pdo, $cookieAlice, $cookieBob, $bob, $origin) {

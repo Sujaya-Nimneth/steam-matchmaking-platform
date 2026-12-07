@@ -38,6 +38,24 @@ function install_error_handlers(): void
 }
 
 /**
+ * Whether the current request arrived over HTTPS (directly or via a trusted
+ * reverse proxy when TRUST_PROXY=1).
+ */
+function is_https_request(): bool
+{
+    if (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') {
+        return true;
+    }
+
+    if (getenv('TRUST_PROXY') === '1') {
+        $proto = strtolower((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? ''));
+        return $proto === 'https';
+    }
+
+    return false;
+}
+
+/**
  * Emit hardening headers. Safe to call more than once.
  */
 function security_headers(): void
@@ -63,8 +81,8 @@ function security_headers(): void
         "frame-ancestors 'none'",
         "form-action 'self'",
         "script-src 'self'",
-        "style-src 'self' https://fonts.googleapis.com",
-        "font-src 'self' https://fonts.gstatic.com",
+        "style-src 'self'",
+        "font-src 'self'",
         "img-src 'self' data: https://avatars.steamstatic.com https://community.cloudflare.steamstatic.com https://cdn.cloudflare.steamstatic.com",
         "connect-src 'self'",
         "manifest-src 'self'",
@@ -72,7 +90,7 @@ function security_headers(): void
     ]);
     header('Content-Security-Policy: ' . $csp);
 
-    if (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') {
+    if (is_https_request()) {
         header('Strict-Transport-Security: max-age=31536000; includeSubDomains');
     }
 }
@@ -89,7 +107,7 @@ function start_secure_session(): void
     // Refuse attacker-supplied session IDs instead of adopting them.
     ini_set('session.use_strict_mode', '1');
 
-    $isHttps = !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
+    $isHttps = is_https_request();
 
     session_set_cookie_params([
         'lifetime' => 0,
@@ -121,7 +139,10 @@ function json_response(array $payload, int $status = 200): never
  */
 function read_json_body(int $maxBytes = 10240): array
 {
-    $raw = file_get_contents('php://input') ?: '';
+    $raw = file_get_contents('php://input', false, null, 0, $maxBytes + 1);
+    if ($raw === false) {
+        $raw = '';
+    }
 
     if (strlen($raw) > $maxBytes) {
         json_response(['error' => 'Request body too large'], 413);
@@ -151,11 +172,29 @@ function require_same_origin(): void
         json_response(['error' => 'Missing origin'], 403);
     }
 
-    $sourceHost = parse_url($source, PHP_URL_HOST);
-    $hostHeader = $_SERVER['HTTP_HOST'] ?? '';
-    $host = parse_url('http://' . $hostHeader, PHP_URL_HOST);
+    $sourceParts = parse_url($source);
+    $sourceScheme = strtolower((string) ($sourceParts['scheme'] ?? ''));
+    $sourceHost = strtolower((string) ($sourceParts['host'] ?? ''));
+    $sourcePort = isset($sourceParts['port'])
+        ? (int) $sourceParts['port']
+        : ($sourceScheme === 'https' ? 443 : 80);
 
-    if (!$sourceHost || !$host || !hash_equals(strtolower((string) $host), strtolower((string) $sourceHost))) {
+    $isHttps = is_https_request();
+    $expectedScheme = $isHttps ? 'https' : 'http';
+    $hostHeader = (string) ($_SERVER['HTTP_HOST'] ?? '');
+    $hostParts = parse_url('http://' . $hostHeader);
+    $expectedHost = strtolower((string) ($hostParts['host'] ?? ''));
+    $expectedPort = isset($hostParts['port'])
+        ? (int) $hostParts['port']
+        : ($isHttps ? 443 : 80);
+
+    if (
+        $sourceHost === ''
+        || $expectedHost === ''
+        || $sourceScheme !== $expectedScheme
+        || !hash_equals($expectedHost, $sourceHost)
+        || $sourcePort !== $expectedPort
+    ) {
         json_response(['error' => 'Cross-origin request rejected'], 403);
     }
 }

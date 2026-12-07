@@ -15,10 +15,10 @@ rate_limit('swipe', 60, 60);
 
 $data = read_json_body();
 
-$swipedId = (string) ($data['swiped_id'] ?? '');
-$action = (string) ($data['action'] ?? '');
+$swipedId = $data['swiped_id'] ?? null;
+$action = $data['action'] ?? null;
 
-if (!preg_match('/^\d{17,25}$/', $swipedId) || !in_array($action, ['like', 'pass'], true)) {
+if (!is_string($swipedId) || !is_string($action) || !preg_match('/^\d{17}$/', $swipedId) || !in_array($action, ['like', 'pass'], true)) {
     json_response(['error' => 'Invalid data'], 422);
 }
 
@@ -26,10 +26,17 @@ if ($swipedId === $steamId) {
     json_response(['error' => 'You cannot swipe on yourself'], 422);
 }
 
+$meStmt = $db->prepare('SELECT setup_complete FROM users WHERE steam_id = ?');
+$meStmt->execute([$steamId]);
+if ((int) $meStmt->fetchColumn() !== 1) {
+    json_response(['error' => 'Complete your profile before swiping'], 422);
+}
+
 $stmt = $db->prepare('SELECT setup_complete FROM users WHERE steam_id = ?');
 $stmt->execute([$swipedId]);
+$targetSetup = $stmt->fetchColumn();
 
-if (!$stmt->fetch()) {
+if ($targetSetup === false || (int) $targetSetup !== 1) {
     json_response(['error' => 'Player not found'], 404);
 }
 
@@ -53,9 +60,8 @@ if ($effectiveAction === 'like') {
     if ($stmt->fetch()) {
         $isMatch = true;
 
-        // Sort the pair so (A,B) and (B,A) collapse into one row.
-        $user1 = min($steamId, $swipedId);
-        $user2 = max($steamId, $swipedId);
+        // Sort the pair deterministically so (A,B) and (B,A) collapse into one row.
+        [$user1, $user2] = canonical_pair($steamId, $swipedId);
 
         $stmt = $db->prepare('INSERT OR IGNORE INTO matches (user1_id, user2_id) VALUES (?, ?)');
         $stmt->execute([$user1, $user2]);

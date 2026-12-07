@@ -231,8 +231,7 @@ try {
 
     $mutual = $seededUsers[$names[0]];
     $swipeStmt->execute([$demoId, $mutual, 'like']);
-    $pair = strcmp($demoId, $mutual) <= 0 ? [$demoId, $mutual] : [$mutual, $demoId];
-    $matchStmt->execute($pair);
+    $matchStmt->execute(canonical_pair($demoId, $mutual));
 
     $db->commit();
 } catch (Throwable $e) {
