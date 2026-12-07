@@ -73,7 +73,7 @@ $isAuthenticated = is_authenticated_session();
             <!-- Profile setup -->
             <div id="profile-setup-view" class="view">
                 <div class="setup-container">
-                    <h2>Complete your profile</h2>
+                    <h1>Complete your profile</h1>
                     <p class="setup-intro">This is what other players see when you show up in their deck.</p>
                     <div id="setup-errors" class="error-summary hidden" role="alert" tabindex="-1">
                         <h3>There is a problem</h3>
@@ -123,9 +123,11 @@ $isAuthenticated = is_authenticated_session();
 
             <!-- Discovery deck -->
             <div id="swipe-view" class="view">
+                <h1 class="sr-only">Discovery deck</h1>
                 <header class="app-header">
                     <button id="btn-filters" class="icon-btn" type="button" aria-label="Open filters" aria-haspopup="dialog" aria-expanded="false">
                         <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6h16M7 12h10M10 18h4"/></svg>
+                        <span id="filters-count" class="badge hidden">0</span>
                     </button>
                     <div class="logo" translate="no">LFG</div>
                     <div class="header-actions">
@@ -198,7 +200,7 @@ $isAuthenticated = is_authenticated_session();
             <!-- Match celebration -->
             <div id="match-overlay" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="match-title">
                 <div class="match-content">
-                    <h1 id="match-title">You matched</h1>
+                    <h2 id="match-title">You matched</h2>
                     <p>You and <span id="match-name"></span> both liked each other.</p>
                     <div class="match-avatars">
                         <img id="my-avatar" alt="Your avatar" width="72" height="72">
@@ -254,6 +256,7 @@ $isAuthenticated = is_authenticated_session();
                     </div>
                     <div class="modal-actions">
                         <button id="btn-apply-filters" class="btn btn-primary" type="button">Apply filters</button>
+                        <button id="btn-clear-filters" class="btn btn-secondary" type="button">Clear</button>
                         <button id="btn-close-filters" class="btn btn-secondary" type="button">Cancel</button>
                     </div>
                 </div>

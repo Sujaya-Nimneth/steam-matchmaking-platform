@@ -85,6 +85,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!res.ok) {
             const error = new Error(data.error || `Request failed (${res.status})`);
             error.status = res.status;
+            error.field = data.field || null;
             error.retryAfter = Number(res.headers.get('Retry-After')) || 0;
             throw error;
         }
@@ -95,7 +96,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const focusableSelector = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea, [tabindex]:not([tabindex="-1"])';
     const dialogStack = [];
-    let lastFocused = null;
 
     const setBackgroundInert = (inert) => {
         const main = $('main');
@@ -106,9 +106,11 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     const openDialog = (node) => {
-        lastFocused = document.activeElement;
+        const returnFocus = document.activeElement;
         node.classList.remove('hidden');
-        if (!dialogStack.includes(node)) dialogStack.push(node);
+        if (!dialogStack.some((entry) => entry.node === node)) {
+            dialogStack.push({ node, returnFocus });
+        }
         setBackgroundInert(true);
         const first = node.querySelector(focusableSelector);
         if (first) first.focus();
@@ -119,18 +121,17 @@ document.addEventListener('DOMContentLoaded', () => {
     const closeDialog = (node, { restoreFocus = true, syncUrl = true } = {}) => {
         if (!node || node.classList.contains('hidden')) return;
         node.classList.add('hidden');
-        const i = dialogStack.indexOf(node);
-        if (i !== -1) dialogStack.splice(i, 1);
+        const i = dialogStack.findIndex((entry) => entry.node === node);
+        const removed = i !== -1 ? dialogStack.splice(i, 1)[0] : null;
         if (dialogStack.length === 0) {
             setBackgroundInert(false);
             if (syncUrl) writeUrl({}, { replace: true });
         }
         const trigger = node.dataset.trigger;
         if (trigger && $(trigger)) $(trigger).setAttribute('aria-expanded', 'false');
-        if (restoreFocus && lastFocused && typeof lastFocused.focus === 'function') {
-            const target = dialogStack.length ? dialogStack[dialogStack.length - 1] : lastFocused;
-            (target.querySelector ? target.querySelector(focusableSelector) : null)?.focus?.();
-            if (dialogStack.length === 0) lastFocused.focus();
+        const target = removed?.returnFocus;
+        if (restoreFocus && target && typeof target.focus === 'function') {
+            target.focus();
         }
     };
 
@@ -141,7 +142,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     document.addEventListener('keydown', (event) => {
-        const active = dialogStack[dialogStack.length - 1];
+        const active = dialogStack[dialogStack.length - 1]?.node;
         if (!active) return;
         if (event.key === 'Escape') {
             event.preventDefault();
@@ -199,9 +200,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const updateFilterTrigger = () => {
         const btn = $('btn-filters');
-        if (!btn) return;
+        const badge = $('filters-count');
         const n = activeFilterCount();
-        btn.setAttribute('aria-label', n ? `Open filters, ${n} active` : 'Open filters');
+        if (btn) btn.setAttribute('aria-label', n ? `Open filters, ${n} active` : 'Open filters');
+        if (badge) {
+            badge.textContent = String(n);
+            badge.classList.toggle('hidden', n === 0);
+        }
     };
 
     const writeUrl = (state, { replace = false } = {}) => {
@@ -316,15 +321,24 @@ document.addEventListener('DOMContentLoaded', () => {
     const setupErrorsList = $('setup-errors-list');
 
     const fieldError = (id, message) => {
-        const errorNode = $(id + '-error');
+        const errorId = id + '-error';
+        const errorNode = $(errorId);
         const input = $(id);
         if (errorNode) {
             errorNode.textContent = message || '';
             errorNode.classList.toggle('hidden', !message);
         }
         if (input) {
-            if (message) input.setAttribute('aria-invalid', 'true');
-            else input.removeAttribute('aria-invalid');
+            const described = (input.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean);
+            const filtered = described.filter((token) => token !== errorId);
+            if (message) {
+                input.setAttribute('aria-invalid', 'true');
+                filtered.push(errorId);
+            } else {
+                input.removeAttribute('aria-invalid');
+            }
+            if (filtered.length) input.setAttribute('aria-describedby', filtered.join(' '));
+            else input.removeAttribute('aria-describedby');
         }
     };
 
@@ -418,7 +432,8 @@ document.addEventListener('DOMContentLoaded', () => {
                         discord_handle: 'setup-discord',
                         age: 'setup-age',
                         country: 'setup-country',
-                        playstyle: 'setup-playstyle'
+                        playstyle: 'setup-playstyle',
+                        languages: 'setup-languages'
                     };
                     const targetId = fieldMap[error.field] || 'setup-discord';
                     fieldError(targetId, error.message);
@@ -545,7 +560,6 @@ document.addEventListener('DOMContentLoaded', () => {
                     <p class="list-caption">Top shared games · your hours / their hours</p>
                     ${gamesHtml || '<p class="field-hint">No shared games to show.</p>'}
                 </div>
-                <div class="ledger-key num"><span><b>You</b> / <b>Them</b> hours</span></div>
                 <p class="card-hint">Tap the score to see the breakdown · drag or use the buttons below</p>
             </div>`;
 
@@ -1108,6 +1122,10 @@ document.addEventListener('DOMContentLoaded', () => {
     $('btn-filters')?.addEventListener('click', openFilters);
     $('btn-close-filters')?.addEventListener('click', () => {
         closeDialog(filterModal);
+    });
+    $('btn-clear-filters')?.addEventListener('click', () => {
+        closeDialog(filterModal);
+        loadMatches({});
     });
     $('btn-apply-filters')?.addEventListener('click', () => {
         const filters = {
