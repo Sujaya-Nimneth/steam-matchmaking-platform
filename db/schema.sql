@@ -51,3 +51,11 @@ CREATE INDEX IF NOT EXISTS idx_swipes_swiped ON swipes(swiped_id, swiper_id, act
 
 -- Listing confirmed matches for either side of the pair.
 CREATE INDEX IF NOT EXISTS idx_matches_user2 ON matches(user2_id);
+
+-- Replay protection for OpenID 2.0 response_nonce values.
+CREATE TABLE IF NOT EXISTS openid_nonces (
+    nonce TEXT PRIMARY KEY,
+    expires_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_openid_nonces_expires ON openid_nonces(expires_at);
