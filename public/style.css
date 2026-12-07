@@ -133,6 +133,19 @@ main#main { min-height: 100dvh; }
 .hero-copy { max-width: 34ch; }
 .hero h1 { font-size: clamp(var(--fs-xl), 3vw, 32px); line-height: 1.15; margin-bottom: var(--space-4); }
 .hero p { color: var(--muted); margin-bottom: var(--space-8); max-width: 46ch; }
+.hero .auth-notice {
+    padding: var(--space-3) var(--space-4);
+    margin-bottom: var(--space-6);
+    border-radius: var(--radius-control);
+    font-size: var(--fs-sm);
+    background: var(--notice-bg);
+    border-left: 3px solid var(--notice);
+    color: var(--text);
+}
+.hero .auth-notice.is-error {
+    background: var(--negative-bg);
+    border-left-color: var(--negative);
+}
 .hero .fineprint { color: var(--faint); font-size: var(--fs-sm); margin: var(--space-6) 0 0; }
 .wordmark {
     display: inline-block; margin-bottom: var(--space-8);

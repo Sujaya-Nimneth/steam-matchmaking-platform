@@ -23,6 +23,14 @@ require __DIR__ . '/../config/bootstrap.php';
     <a class="skip-link" href="#main">Skip to content</a>
     <main id="main">
         <?php if (!isset($_SESSION['steam_id'])): ?>
+            <?php
+                $authMessages = [
+                    'cancelled' => ['notice', 'Steam sign-in was cancelled. Try again whenever you are ready.'],
+                    'failed' => ['error', 'Steam sign-in could not be verified. Please try again.'],
+                    'unavailable' => ['error', 'Steam could not be reached to load your profile. Wait a moment and try again.'],
+                ];
+                $authState = $authMessages[(string) ($_GET['auth'] ?? '')] ?? null;
+            ?>
             <!-- Login view -->
             <div id="login-view" class="view active">
                 <div class="hero">
@@ -30,6 +38,11 @@ require __DIR__ . '/../config/bootstrap.php';
                         <span class="wordmark" translate="no">LFG</span>
                         <h1>Find your next duo</h1>
                         <p>We rank Steam players by the games you both own and how much you have played them. Then you decide who to team up with.</p>
+                        <?php if ($authState !== null): ?>
+                            <div class="auth-notice is-<?= htmlspecialchars($authState[0], ENT_QUOTES) ?>" role="alert">
+                                <?= htmlspecialchars($authState[1], ENT_QUOTES) ?>
+                            </div>
+                        <?php endif; ?>
                         <a href="/api/auth.php" class="btn btn-steam">
                             <svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20" aria-hidden="true" focusable="false"><path d="M11.967 0C5.358 0 0 5.356 0 11.965c0 5.093 3.167 9.426 7.632 11.135l3.528-5.111c-.046-.179-.071-.365-.071-.555 0-1.222.992-2.215 2.215-2.215.176 0 .346.021.509.059l3.351-4.789c-.067-.229-.105-.473-.105-.724 0-1.504 1.22-2.723 2.724-2.723 1.503 0 2.722 1.219 2.722 2.723 0 1.503-1.219 2.722-2.722 2.722-.559 0-1.077-.168-1.505-.461l-3.328 4.757c.075.25.117.514.117.788 0 1.504-1.219 2.724-2.723 2.724-1.504 0-2.723-1.22-2.723-2.724 0-.199.025-.392.067-.577l-3.488 5.056C17.654 22.844 24 18.146 24 11.966 24 5.356 18.641 0 11.967 0zm7.818 7.042c-.378 0-.684.307-.684.685 0 .378.306.684.684.684.378 0 .685-.306.685-.684 0-.378-.307-.685-.685-.685zm-6.48 8.188c-.628 0-1.138.509-1.138 1.137 0 .627.51 1.137 1.138 1.137.627 0 1.137-.51 1.137-1.137 0-.628-.51-1.137-1.137-1.137zm1.198-2.617l-3.43 4.974c-.217-.038-.442-.058-.67-.058-2.025 0-3.666 1.642-3.666 3.667 0 .356.052.701.149 1.03l-4.52-1.32c-.053-.016-.105-.034-.155-.054 2.825 3.012 7.029 4.397 11.168 3.522l-1.04-3.136c.218.037.441.057.669.057 1.504 0 2.723-1.22 2.723-2.724 0-1.206-.79-2.222-1.89-2.585l.662-1.373zm-6.096 4.908c-.754 0-1.365.611-1.365 1.365 0 .754.611 1.365 1.365 1.365.754 0 1.365-.611 1.365-1.365 0-.754-.611-1.365-1.365-1.365z"/></svg>
                             Continue with Steam

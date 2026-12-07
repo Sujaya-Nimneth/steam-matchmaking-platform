@@ -264,8 +264,8 @@ class SteamAPI
         return [
             'summary' => $results['summary']['response']['players'][0] ?? null,
             'bans' => $results['bans']['players'][0] ?? null,
-            'owned_games' => $results['owned']['response']['games'] ?? [],
-            'recent_games' => $results['recent']['response']['games'] ?? [],
+            'owned_games' => is_array($results['owned']) ? ($results['owned']['response']['games'] ?? []) : null,
+            'recent_games' => is_array($results['recent']) ? ($results['recent']['response']['games'] ?? []) : null,
         ];
     }
 }
