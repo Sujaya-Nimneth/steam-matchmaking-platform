@@ -30,6 +30,10 @@ $stmt = $db->prepare('SELECT app_id, name, playtime_forever, playtime_2weeks FRO
 $stmt->execute([$steamId]);
 $currentGames = $stmt->fetchAll();
 $currentLibrarySize = count($currentGames);
+$currentGamesByApp = [];
+foreach ($currentGames as $game) {
+    $currentGamesByApp[(int) $game['app_id']] = $game;
+}
 
 $filters = [];
 $filterSql = '';
@@ -85,6 +89,7 @@ $candidateIds = $stmt->fetchAll(PDO::FETCH_COLUMN);
 
 $candidates = [];
 $sharedByCandidate = [];
+$sharedMineByCandidate = [];
 
 if ($candidateIds !== []) {
     // Phase 2: one query returns the bounded candidates together with all
@@ -134,12 +139,18 @@ if ($candidateIds !== []) {
             ];
         }
 
+        $appId = (int) $row['app_id'];
+
         $sharedByCandidate[$candidateId][] = [
-            'app_id' => (int) $row['app_id'],
+            'app_id' => $appId,
             'name' => $row['game_name'],
             'playtime_forever' => (int) $row['playtime_forever'],
             'playtime_2weeks' => (int) $row['playtime_2weeks'],
         ];
+
+        if (isset($currentGamesByApp[$appId])) {
+            $sharedMineByCandidate[$candidateId][] = $currentGamesByApp[$appId];
+        }
     }
 }
 
@@ -151,7 +162,7 @@ foreach ($candidates as $candidateId => $candidate) {
     $matchData = MatchEngine::calculateScore(
         $currentUser,
         $candidate,
-        $sharedByCandidate[$candidateId],
+        $sharedMineByCandidate[$candidateId] ?? [],
         $sharedByCandidate[$candidateId],
         $currentLibrarySize,
         $librarySizes[$candidateId] ?? 0
