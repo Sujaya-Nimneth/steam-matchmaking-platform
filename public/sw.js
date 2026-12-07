@@ -1,5 +1,5 @@
 // public/sw.js
-const CACHE_NAME = 'lfg-static-v4';
+const CACHE_NAME = 'lfg-static-v5';
 const STATIC_ASSETS = [
     '/style.css',
     '/design-tokens.css',

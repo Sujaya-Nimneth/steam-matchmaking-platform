@@ -47,7 +47,7 @@ curl -I http://127.0.0.1:8080/       # expect 200
 
 What the container does for you:
 
-- runs `php:8.2-apache` with the document root at `public/` and every
+- runs `php:8.4-apache` with the document root at `public/` and every
   non-file request routed through `router.php` (so `/api/*` works exactly as
   documented);
 - initializes the SQLite schema on first boot into the `lfg-data` volume
