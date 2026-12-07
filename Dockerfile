@@ -2,9 +2,10 @@
 # The official PHP image ships curl and pdo_sqlite, so no extensions are
 # needed and the application stays dependency-free.
 
-FROM php:8.2-apache
+FROM php:8.4-apache
 
-RUN a2enmod rewrite headers deflate
+RUN a2enmod rewrite headers deflate \
+    && printf 'expose_php = Off\ndisplay_errors = Off\nlog_errors = On\n' > /usr/local/etc/php/conf.d/hardening.ini
 
 COPY deploy/docker/vhost.conf /etc/apache2/sites-available/000-default.conf
 COPY deploy/docker/entrypoint.sh /usr/local/bin/entrypoint.sh
@@ -19,5 +20,8 @@ RUN mkdir -p /var/www/data && chown www-data:www-data /var/www/data \
 
 VOLUME /var/www/data
 EXPOSE 80
+
+HEALTHCHECK --interval=30s --timeout=3s --start-period=5s \
+    CMD php -r "exit(@file_get_contents('http://127.0.0.1/') === false ? 1 : 0);"
 
 ENTRYPOINT ["entrypoint.sh"]

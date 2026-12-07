@@ -10,3 +10,6 @@ public/avatars
 .DS_Store
 docker-compose.yml
 Dockerfile
+docs
+tests
+*.md
