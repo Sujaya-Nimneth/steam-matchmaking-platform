@@ -123,13 +123,12 @@ cat > /usr/local/bin/lfg-backup <<'EOF'
 #!/bin/sh
 set -e
 cd /opt/lfg/app
-docker compose exec -T lfg php -r "\$db = new PDO('sqlite:/var/www/data/database.sqlite'); \$db->exec(\"VACUUM INTO '/var/www/data/backup.sqlite'\");"
+docker compose exec -T lfg php -r "\$tmp = '/var/www/data/backup.sqlite'; @unlink(\$tmp); \$db = new PDO('sqlite:/var/www/data/database.sqlite'); \$db->exec(\"VACUUM INTO '\" . \$tmp . \"'\");"
 docker compose exec -T lfg cat /var/www/data/backup.sqlite > "/root/backups/lfg-$(date +%F).sqlite"
+docker compose exec -T lfg rm -f /var/www/data/backup.sqlite
 EOF
 chmod +x /usr/local/bin/lfg-backup && mkdir -p /root/backups
 ```
-
-Add a cron entry: `17 4 * * * /usr/local/bin/lfg-backup`.
 
 Add a cron entry: `17 4 * * * /usr/local/bin/lfg-backup`.
 
