@@ -224,11 +224,17 @@ test('renders unknown pages as the SPA', function () use ($http) {
     assert_true(str_contains($body, '<html'), 'unknown paths should fall back to the shell');
 });
 
-test('blocks private directories and dotfiles', function () use ($http) {
-    foreach (['/config/config.php', '/db/schema.sql', '/services/MatchEngine.php', '/tests/run.php', '/deploy/apache.conf', '/.gitignore'] as $path) {
+test('blocks private directories, dotfiles, and direct router.php', function () use ($http) {
+    foreach (['/config/config.php', '/db/schema.sql', '/services/MatchEngine.php', '/tests/run.php', '/deploy/apache.conf', '/.gitignore', '/router.php'] as $path) {
         [$status] = $http('GET', $path);
         assert_same(404, $status, "{$path} must not be reachable");
     }
+});
+
+test('renders auth notices on guest login view', function () use ($http) {
+    [$status, $body] = $http('GET', '/?auth=cancelled');
+    assert_same(200, $status);
+    assert_true(str_contains($body, 'Steam sign-in was cancelled'), 'auth=cancelled notice should render');
 });
 
 test('404s unknown API routes as JSON', function () use ($http) {
